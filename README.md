@@ -43,6 +43,15 @@ zig build -Doptimize=ReleaseFast
 
 需要 Zig 0.17+（用的是 0.17 的 `std.Io` 接口）。
 
+## crates.io 上的名字
+
+`zilu` 这个名字在 crates.io 上被本工程占着 —— crate 只发一个最小版本，
+内容指向这里。crates.io 的包名要发出一个版本才算占住，空仓不占位。
+
+```bash
+cd crate && cargo publish
+```
+
 ## 写一个插件
 
 插件目录长这样：
