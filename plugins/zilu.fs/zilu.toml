@@ -1,0 +1,3 @@
+name = "zilu.fs"
+version = "0.1.0"
+lib = "zilu.fs.dylib"
