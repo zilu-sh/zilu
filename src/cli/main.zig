@@ -1,16 +1,45 @@
 const std = @import("std");
-const zilu_lib = @import("zilu_lib");
+
+// 预载进宿主状态的 zilu 模块
+const zilu_io = @import("zilu_io");
+const zilu_json = @import("zilu_json");
+const zilu_os = @import("zilu_os");
+const zilu_encoding = @import("zilu_encoding");
+const zilu_crypto = @import("zilu_crypto");
+const zilu_yaml = @import("zilu_yaml");
+const zilu_tsv = @import("zilu_tsv");
+const zilu_csv = @import("zilu_csv");
 
 const paths_mod = @import("paths.zig");
 const cmd_run = @import("cmd_run.zig");
 const cmd_zig = @import("cmd_zig.zig");
+const cmd_pm = @import("cmd_pm.zig");
 
 pub const version = "0.2.0";
 
 /// 宿主侧的桥（src/cli/luau_shim.cpp）。
-pub const luaopen_fn = ?*const fn (*anyopaque) callconv(.c) c_int;
+pub const ModuleEntry = extern struct {
+    name: [*:0]const u8,
+    init: ?*const fn (*anyopaque) callconv(.c) c_int,
+};
 
-pub extern fn zilu_state_open(sandboxed: c_int, open_module: luaopen_fn) ?*anyopaque;
+/// 要预载的模块。聚成 require("zilu") 那张表。
+pub const module_entries = [_]ModuleEntry{
+    .{ .name = "io", .init = zilu_io.luaopen_zilu_io },
+    .{ .name = "json", .init = zilu_json.luaopen_zilu_json },
+    .{ .name = "os", .init = zilu_os.luaopen_zilu_os },
+    .{ .name = "encoding", .init = zilu_encoding.luaopen_zilu_encoding },
+    .{ .name = "crypto", .init = zilu_crypto.luaopen_zilu_crypto },
+    .{ .name = "yaml", .init = zilu_yaml.luaopen_zilu_yaml },
+    .{ .name = "tsv", .init = zilu_tsv.luaopen_zilu_tsv },
+    .{ .name = "csv", .init = zilu_csv.luaopen_zilu_csv },
+};
+
+pub extern fn zilu_state_open(
+    sandboxed: c_int,
+    modules: ?[*]const ModuleEntry,
+    module_count: usize,
+) ?*anyopaque;
 pub extern fn zilu_state_close(state: *anyopaque) void;
 pub extern fn zilu_state_run(
     state: *anyopaque,
@@ -33,11 +62,13 @@ pub const Out = struct {
         const out_buf = try arena.alloc(u8, 4096);
         const err_buf = try arena.alloc(u8, 4096);
 
+        // **流式**而不是定位写：定位模式会从偏移 0 开始写，
+        // 把文件里已有的内容（shell 的输出、别的进程的输出）覆盖掉。
         const writer = try arena.create(std.Io.File.Writer);
-        writer.* = std.Io.File.stdout().writer(io, out_buf);
+        writer.* = std.Io.File.stdout().writerStreaming(io, out_buf);
 
         const err_writer = try arena.create(std.Io.File.Writer);
-        err_writer.* = std.Io.File.stderr().writer(io, err_buf);
+        err_writer.* = std.Io.File.stderr().writerStreaming(io, err_buf);
 
         return .{ .writer = writer, .err_writer = err_writer };
     }
@@ -76,9 +107,6 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const cmd = args[1];
-    const cmd_args = args[2..];
-
     const paths = paths_mod.Paths.init(arena, init.environ_map) catch |err| {
         try out.eprint("zilu: cannot locate home directory: {t}\n", .{err});
         out.flush() catch {};
@@ -93,7 +121,7 @@ pub fn main(init: std.process.Init) !void {
         .out = out,
     };
 
-    dispatch(&ctx, cmd, cmd_args) catch |err| {
+    dispatch(&ctx, args[1..]) catch |err| {
         try ctx.out.eprint("zilu: {t}\n", .{err});
         // exit() 不会跑 defer，缓冲里的东西得先吐出去
         ctx.out.flush() catch {};
@@ -101,12 +129,21 @@ pub fn main(init: std.process.Init) !void {
     };
 }
 
-fn dispatch(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !void {
+fn dispatch(ctx: *Ctx, full: []const [:0]const u8) !void {
+    const cmd = full[0];
+    const args = full[1..];
+
     if (std.mem.eql(u8, cmd, "run")) {
         return cmd_run.run(ctx, args);
     }
     if (std.mem.eql(u8, cmd, "zig")) {
         return cmd_zig.run(ctx, args);
+    }
+    if (std.mem.eql(u8, cmd, "install") or std.mem.eql(u8, cmd, "remove") or
+        std.mem.eql(u8, cmd, "list") or std.mem.eql(u8, cmd, "search"))
+    {
+        // pm 自己看子命令
+        return cmd_pm.run(ctx, full);
     }
     if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zilu {s}\n", .{version});
@@ -130,6 +167,10 @@ fn usage(out: *Out) !void {
         \\  zilu zig install <version>             Download a Zig toolchain
         \\  zilu zig use <version>                 Select the active toolchain
         \\  zilu zig list                          List installed toolchains
+        \\  zilu install <pkg>...                  Install a package (prebuilt binary)
+        \\  zilu remove <pkg>...                   Remove a package
+        \\  zilu list                              List installed packages
+        \\  zilu search <term>                     Search the registry
         \\  zilu version                           Print the version
         \\
         \\The library is the product: require("zilu") works in any Lua 5.1 / 5.4

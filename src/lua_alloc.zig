@@ -6,7 +6,7 @@
 //! `lua_getallocf` 在 5.1 / 5.4 / Luau 里都有。
 
 const std = @import("std");
-const lua = @import("lua_api.zig");
+const lua = @import("lua_api");
 
 pub const Context = struct {
     alloc_fn: lua.lua_Alloc,

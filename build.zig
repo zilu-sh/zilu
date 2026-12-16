@@ -63,13 +63,34 @@ const luau_sources = [_][]const u8{
     "src/cli/luau_shim.cpp",
 };
 
+/// zilu 的模块表。每个模块一个动态库 —— 对应 luarocks 的一个包。
+const ModuleSpec = struct {
+    /// 模块名，也是 require 时的后半段：require("zilu.csv")
+    name: []const u8,
+    /// 源码
+    source: []const u8,
+};
+
+const modules = [_]ModuleSpec{
+    .{ .name = "io", .source = "src/modules/io.zig" },
+    .{ .name = "json", .source = "src/modules/json.zig" },
+    .{ .name = "csv", .source = "src/modules/csv.zig" },
+    .{ .name = "tsv", .source = "src/modules/tsv.zig" },
+    .{ .name = "yaml", .source = "src/modules/yaml.zig" },
+    .{ .name = "crypto", .source = "src/modules/crypto.zig" },
+    .{ .name = "encoding", .source = "src/modules/encoding.zig" },
+    .{ .name = "os", .source = "src/modules/os.zig" },
+};
+
 /// 一份 Lua 库源码，按宿主编几遍。
 ///
 /// Lua 的 C API 在 5.1 / 5.4 / Luau 之间**符号集不同**（哪些是宏、哪些是函数），
 /// 链接方式也不同（Luau 是 C++ 名字修饰）。所以每个宿主一套动态库。
 const Flavor = struct {
     /// 装到哪儿（相对于安装目录）
-    install_path: []const u8,
+    install_dir: []const u8,
+    /// 动态库的扩展名
+    ext: []const u8,
     /// 桥的源文件
     bridge: []const u8,
     /// Lua 头文件在哪
@@ -77,50 +98,80 @@ const Flavor = struct {
 };
 
 const flavors = [_]Flavor{
-    .{ .install_path = "lib/lua/5.1/zilu.so", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
-    .{ .install_path = "lib/lua/5.4/zilu.so", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
-    .{ .install_path = "lib/luau/zilu.dylib", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include" },
+    .{ .install_dir = "lib/lua/5.1", .ext = ".so", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
+    .{ .install_dir = "lib/lua/5.4", .ext = ".so", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
+    .{ .install_dir = "lib/luau", .ext = ".dylib", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include" },
 };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // ---- 库：产品本体 ----
-    var flavor_modules: [flavors.len]*std.Build.Module = undefined;
-    for (flavors, 0..) |flavor, i| {
-        const mod = b.createModule(.{
-            .root_source_file = b.path("src/lib.zig"),
+    // Lua API 与分配器是共用的，跟宿主无关
+    const api_mod = b.createModule(.{
+        .root_source_file = b.path("src/lua_api.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const alloc_mod = b.createModule(.{
+        .root_source_file = b.path("src/lua_alloc.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    alloc_mod.addImport("lua_api", api_mod);
+
+    // ---- 桥：每个 flavor 一份，只编译一次 ----
+    // 桥必须**共享**：每个模块都自己带一份的话，命令行里会链进好几份，
+    // 同一个符号出现多次。
+    var bridge_mods: [flavors.len]*std.Build.Module = undefined;
+    for (flavors, 0..) |flavor, fi| {
+        const m = b.createModule(.{
             .target = target,
             .optimize = optimize,
             .link_libc = true,
         });
-        mod.addIncludePath(b.path(flavor.include));
-
-        mod.addCSourceFiles(.{
+        m.addIncludePath(b.path(flavor.include));
+        m.addCSourceFiles(.{
             .files = &.{flavor.bridge},
             .flags = &.{"-std=c++17"},
             .language = .cpp,
         });
+        bridge_mods[fi] = m;
+    }
 
-        const lib = b.addLibrary(.{
-            .name = "zilu",
-            .linkage = .dynamic,
-            .root_module = mod,
-        });
-        // lua_* 由宿主在加载时提供：这个动态库不链接任何 Lua
-        lib.linker_allow_shlib_undefined = true;
+    // ---- 每个模块，每个宿主一套动态库 ----
+    var module_objects: [modules.len][flavors.len]*std.Build.Module = undefined;
 
-        const install_lib = b.addInstallFileWithDir(lib.getEmittedBin(), .prefix, flavor.install_path);
-        b.getInstallStep().dependOn(&install_lib.step);
+    for (modules, 0..) |spec, mi| {
+        for (flavors, 0..) |flavor, fi| {
+            const mod = b.createModule(.{
+                .root_source_file = b.path(spec.source),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            });
+            mod.addImport("lua_api", api_mod);
+            mod.addImport("lua_alloc", alloc_mod);
+            mod.addImport("bridge", bridge_mods[fi]);
 
-        flavor_modules[i] = mod;
+            const lib = b.addLibrary(.{
+                .name = b.fmt("zilu_{s}", .{spec.name}),
+                .linkage = .dynamic,
+                .root_module = mod,
+            });
+            // lua_* 由宿主在加载时提供：这个动态库不链接任何 Lua
+            lib.linker_allow_shlib_undefined = true;
+
+            const dest = b.fmt("{s}/zilu/{s}{s}", .{ flavor.install_dir, spec.name, flavor.ext });
+            const install_lib = b.addInstallFileWithDir(lib.getEmittedBin(), .prefix, dest);
+            b.getInstallStep().dependOn(&install_lib.step);
+
+            module_objects[mi][fi] = mod;
+        }
     }
 
     // ---- 命令行宿主 ----
-    // 宿主内嵌 Luau，所以它用的是 Luau 那一版的库。
-    const luau_module = flavor_modules[2];
-
+    // 宿主内嵌 Luau，所以它用的是 Luau 那一版的模块。
     const cli_mod = b.createModule(.{
         .root_source_file = b.path("src/cli/main.zig"),
         .target = target,
@@ -143,7 +194,12 @@ pub fn build(b: *std.Build) void {
     });
 
     // 宿主直接链入库的代码：不用 dlopen，也不用导出 Luau 符号
-    cli_mod.addImport("zilu_lib", luau_module);
+    for (modules, 0..) |spec, mi| {
+        _ = spec;
+        cli_mod.addImport(module_name(mi), module_objects[mi][2]);
+    }
+    cli_mod.addImport("lua_api", api_mod);
+    cli_mod.addImport("lua_alloc", alloc_mod);
 
     const exe = b.addExecutable(.{
         .name = "zilu",
@@ -172,4 +228,19 @@ pub fn build(b: *std.Build) void {
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "跑单元测试");
     test_step.dependOn(&run_tests.step);
+}
+
+/// 模块在宿主里的导入名。
+fn module_name(index: usize) []const u8 {
+    return switch (index) {
+        0 => "zilu_io",
+        1 => "zilu_json",
+        2 => "zilu_csv",
+        3 => "zilu_tsv",
+        4 => "zilu_yaml",
+        5 => "zilu_crypto",
+        6 => "zilu_encoding",
+        7 => "zilu_os",
+        else => unreachable,
+    };
 }

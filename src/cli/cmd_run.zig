@@ -30,10 +30,12 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     };
     defer ctx.gpa.free(source);
 
-    // 库直接链进宿主：不用 dlopen，也不用导出 Luau 符号
-    const open_module: main_mod.luaopen_fn = &zilu_lib.luaopen_zilu;
-
-    const state = main_mod.zilu_state_open(if (sandboxed) 1 else 0, open_module) orelse return error.OutOfMemory;
+    // 模块直接链进宿主：不用 dlopen，也不用导出 Luau 符号
+    const state = main_mod.zilu_state_open(
+        if (sandboxed) 1 else 0,
+        &main_mod.module_entries,
+        main_mod.module_entries.len,
+    ) orelse return error.OutOfMemory;
     defer main_mod.zilu_state_close(state);
 
     const chunkname = try std.fmt.allocPrintSentinel(ctx.arena, "@{s}", .{path}, 0);

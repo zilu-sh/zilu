@@ -133,6 +133,33 @@ void zilu_lua_settable(lua_State* L, int idx)
     lua_settable(L, idx);
 }
 
+void zilu_lua_remove(lua_State* L, int idx)
+{
+    lua_remove(L, idx);
+}
+
+void zilu_lua_pushlightuserdata(lua_State* L, void* p)
+{
+    lua_pushlightuserdata(L, p);
+}
+
+void* zilu_lua_touserdata(lua_State* L, int idx)
+{
+    return lua_touserdata(L, idx);
+}
+
+// 把第 n 个上值压到栈顶（名字被丢掉）
+void zilu_lua_getupvalue(lua_State* L, int funcindex, int n)
+{
+    lua_getupvalue(L, funcindex, n);
+}
+
+// 第 n 个上值在栈上的位置
+int zilu_lua_upvalueindex(int n)
+{
+    return lua_upvalueindex(n);
+}
+
 void zilu_lua_rawseti(lua_State* L, int idx, int n)
 {
     lua_rawseti(L, idx, n);

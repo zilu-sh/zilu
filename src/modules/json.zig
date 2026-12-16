@@ -7,8 +7,8 @@
 //! 这是 Lua 生态里最常见的约定（cjson 等库都这么做）。
 
 const std = @import("std");
-const lua = @import("lua_api.zig");
-const lua_alloc = @import("lua_alloc.zig");
+const lua = @import("lua_api");
+const lua_alloc = @import("lua_alloc");
 
 const Json = std.json;
 const Allocator = std.mem.Allocator;
@@ -186,8 +186,13 @@ fn decode(L: *lua.lua_State) callconv(.c) c_int {
 
 const fmt = std.fmt;
 
-pub fn register(L: *lua.lua_State) void {
-    lua.newTable(L);
-    lua.setFunction(L, "encode", encode);
-    lua.setFunction(L, "decode", decode);
+/// `require("zilu.json")`
+pub export fn luaopen_zilu_json(L: *anyopaque) callconv(.c) c_int {
+    const state: *lua.lua_State = @ptrCast(L);
+
+    lua.newTable(state);
+    lua.setFunction(state, "encode", encode);
+    lua.setFunction(state, "decode", decode);
+
+    return 1;
 }

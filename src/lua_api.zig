@@ -68,6 +68,11 @@ pub extern fn zilu_lua_createtable(L: *lua_State, narr: c_int, nrec: c_int) void
 pub extern fn zilu_lua_getfield(L: *lua_State, idx: c_int, k: [*c]const u8) c_int;
 pub extern fn zilu_lua_setfield(L: *lua_State, idx: c_int, k: [*c]const u8) void;
 pub extern fn zilu_lua_settable(L: *lua_State, idx: c_int) void;
+pub extern fn zilu_lua_remove(L: *lua_State, idx: c_int) void;
+pub extern fn zilu_lua_pushlightuserdata(L: *lua_State, p: ?*anyopaque) void;
+pub extern fn zilu_lua_touserdata(L: *lua_State, idx: c_int) ?*anyopaque;
+pub extern fn zilu_lua_getupvalue(L: *lua_State, funcindex: c_int, n: c_int) void;
+pub extern fn zilu_lua_upvalueindex(n: c_int) c_int;
 pub extern fn zilu_lua_rawseti(L: *lua_State, idx: c_int, n: c_int) void;
 pub extern fn zilu_lua_rawgeti(L: *lua_State, idx: c_int, n: c_int) c_int;
 pub extern fn zilu_lua_next(L: *lua_State, idx: c_int) c_int;

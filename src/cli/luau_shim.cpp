@@ -61,7 +61,7 @@ static int zilu_require(lua_State* L)
     return 0;
 }
 
-zilu_state* zilu_state_open(int sandboxed, zilu_luaopen_fn open_module)
+zilu_state* zilu_state_open(int sandboxed, const zilu_module_entry* modules, size_t module_count)
 {
     zilu_state* s = (zilu_state*)calloc(1, sizeof(zilu_state));
     if (!s)
@@ -93,20 +93,25 @@ zilu_state* zilu_state_open(int sandboxed, zilu_luaopen_fn open_module)
         open_lib(s->L, luaopen_debug, LUA_DBLIBNAME);
     }
 
-    /* zilu 库：非沙箱才加载。 */
+    /* zilu 的模块：非沙箱才加载，聚成一张表。 */
     lua_pushnil(s->L);
     lua_setfield(s->L, LUA_REGISTRYINDEX, ZILU_MODULE_REGISTRY_KEY);
 
-    if (open_module && !sandboxed)
+    if (modules && !sandboxed && module_count > 0)
     {
-        if (open_module(s->L) == 0)
+        lua_newtable(s->L); // 聚合表
+
+        for (size_t i = 0; i < module_count; i++)
         {
-            lua_pop(s->L, 1);
+            if (modules[i].init(s->L) == 0)
+            {
+                lua_pop(s->L, 1);
+                continue;
+            }
+            lua_setfield(s->L, -2, modules[i].name);
         }
-        else
-        {
-            lua_setfield(s->L, LUA_REGISTRYINDEX, ZILU_MODULE_REGISTRY_KEY);
-        }
+
+        lua_setfield(s->L, LUA_REGISTRYINDEX, ZILU_MODULE_REGISTRY_KEY);
     }
 
     lua_pushcfunction(s->L, zilu_require, "require");
@@ -146,8 +151,19 @@ int zilu_state_run(zilu_state* s, const char* source, size_t len, const char* ch
 
     if (status != 0)
     {
-        const char* msg = lua_tostring(s->L, -1);
-        snprintf(err, errcap, "%s", msg ? msg : "luau: load failed");
+        size_t len = 0;
+        const char* msg = lua_tolstring(s->L, -1, &len);
+        if (!msg)
+        {
+            snprintf(err, errcap, "luau: load failed");
+        }
+        else
+        {
+            if (len >= errcap)
+                len = errcap - 1;
+            memcpy(err, msg, len);
+            err[len] = '\0';
+        }
         lua_pop(s->L, 1);
         return -1;
     }
@@ -155,8 +171,19 @@ int zilu_state_run(zilu_state* s, const char* source, size_t len, const char* ch
     status = lua_pcall(s->L, 0, 0, 0);
     if (status != 0)
     {
-        const char* msg = lua_tostring(s->L, -1);
-        snprintf(err, errcap, "%s", msg ? msg : "luau: runtime error");
+        size_t len = 0;
+        const char* msg = lua_tolstring(s->L, -1, &len);
+        if (!msg)
+        {
+            snprintf(err, errcap, "luau: runtime error");
+        }
+        else
+        {
+            if (len >= errcap)
+                len = errcap - 1;
+            memcpy(err, msg, len);
+            err[len] = '\0';
+        }
         lua_pop(s->L, 1);
         return -1;
     }
