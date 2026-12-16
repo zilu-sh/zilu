@@ -1,0 +1,2 @@
+# cargo 打包时按 gitignore 规则排除文件 —— 没有这一条，target/ 会被打进发布包
+target/
