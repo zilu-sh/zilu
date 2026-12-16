@@ -58,7 +58,16 @@ die() {
 }
 
 command -v zig >/dev/null || die "没有 zig"
-command -v wrangler >/dev/null || die "没有 wrangler（npm i -g wrangler）"
+
+# wrangler：全局装了用全局的，没装就 npx（第一次会下载）
+if command -v wrangler >/dev/null; then
+    WRANGLER=(wrangler)
+else
+    WRANGLER=(npx --yes wrangler@latest)
+fi
+
+# 多账号时必须指明 —— zilu.ljh.sh 在个人账号里
+export CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-d8caf3f6df38f81423fd3ed39534f753}
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
@@ -105,17 +114,17 @@ done
 log "上传产物"
 while IFS= read -r file; do
     rel="${file#"$STAGE"/}"
-    wrangler r2 object put "$BUCKET/$rel" --file="$file" --remote 2>&1 | tail -1
+    "${WRANGLER[@]}" r2 object put "$BUCKET/$rel" --file="$file" --remote 2>&1 | tail -1
 done < <(find "$STAGE/zilu" -type f -name "*.so" -o -type f -name "*.dylib" -o -type f -name "*.dll" -o -type f -name "*.zip")
 
 log "生成索引"
 python3 "$root/tools/gen-index.py" --stage "$STAGE" --version "$VERSION" --out "$STAGE/index.json"
 
 log "上传索引与清单"
-wrangler r2 object put "$BUCKET/index.json" --file="$STAGE/index.json" --remote 2>&1 | tail -1
+"${WRANGLER[@]}" r2 object put "$BUCKET/index.json" --file="$STAGE/index.json" --remote 2>&1 | tail -1
 while IFS= read -r file; do
     rel="${file#"$STAGE"/}"
-    wrangler r2 object put "$BUCKET/$rel" --file="$file" --remote 2>&1 | tail -1
+    "${WRANGLER[@]}" r2 object put "$BUCKET/$rel" --file="$file" --remote 2>&1 | tail -1
 done < <(find "$STAGE/rockspec" -type f -name "*.rockspec" 2>/dev/null)
 
 log "好了。索引：https://zilu.ljh.sh/index.json"

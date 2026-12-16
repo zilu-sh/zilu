@@ -5,6 +5,9 @@
 	// custom_domain 才能加上去（跨账号加不了路由）。
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "zilu",
+	// 个人账号（默认 env）。跨账号加不了路由 —— zilu.ljh.sh 的 zone
+	// 必须在同一个账号里，custom_domain 才加得上。
+	"account_id": "d8caf3f6df38f81423fd3ed39534f753",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-01-01",
 	"r2_buckets": [
