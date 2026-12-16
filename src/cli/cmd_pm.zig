@@ -1,34 +1,27 @@
 //! zilu pm —— 包管理器的命令。
 //!
 //! 这一层是"zilu pm == luarocks"的落地：能找包、能装包、能列、能卸。
-//! 装的是**预编译二进制**（GitHub Release）—— 用户不需要编译器。
 //!
-//! 包的来源有两种：
-//!   - `zilu install zilu-csv`      —— 名字，先在注册表里查
-//!   - `zilu install owner/repo`    —— 直接给仓库
+//! 产物在 **Cloudflare R2**，由 Worker 挂在 `zilu.ljh.sh` 上提供：
 //!
-//! 产物在 Release 里按平台分档：一个档里装着这个库在各 Lua 版本下的 .so。
+//!   GET /index.json                     索引：有哪些模块、哪些平台的产物
+//!   GET /zilu/<模块>/<产物>              产物
+//!
+//! 装的是**预编译二进制** —— 用户不需要编译器。
 
 const std = @import("std");
 const builtin = @import("builtin");
 const main_mod = @import("main.zig");
 
-/// 注册表放在核心仓里（私有）。私有仓的 raw 地址不带 token 是 404，
-/// 所以走 API 的 contents 接口，用 Accept 头要原始内容。
-const registry_url = "https://api.github.com/repos/zilu-sh/zilu/contents/registry.json";
+/// 默认从 zilu.ljh.sh 取。ZILU_INDEX_URL 可以指到别处 —— 自建镜像、测试都用得上。
+fn indexUrl(ctx: *main_mod.Ctx) []const u8 {
+    if (ctx.environ.get("ZILU_INDEX_URL")) |url| return url;
+    return "https://zilu.ljh.sh/index.json";
+}
 
-/// GitHub 的 token：环境变量优先，否则问 gh。
-fn githubToken(ctx: *main_mod.Ctx) ?[]const u8 {
-    if (ctx.environ.get("GH_TOKEN")) |token| return token;
-    if (ctx.environ.get("GITHUB_TOKEN")) |token| return token;
-
-    const result = std.process.run(ctx.gpa, ctx.io, .{ .argv = &.{ "gh", "auth", "token" } }) catch return null;
-    defer ctx.gpa.free(result.stdout);
-    if (!result.term.success()) return null;
-
-    const token = std.mem.trim(u8, result.stdout, " \t\r\n");
-    if (token.len == 0) return null;
-    return ctx.arena.dupe(u8, token) catch null;
+fn downloadBase(ctx: *main_mod.Ctx) []const u8 {
+    if (ctx.environ.get("ZILU_DOWNLOAD_BASE")) |url| return url;
+    return "https://zilu.ljh.sh/";
 }
 
 pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
@@ -52,7 +45,7 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 fn usage(ctx: *main_mod.Ctx) !void {
     try ctx.out.print(
         \\Usage:
-        \\  zilu install <包>...      装包（优先预编译二进制）
+        \\  zilu install <包>...      装包（预编译二进制）
         \\  zilu remove <包>...       卸包
         \\  zilu list                 列已装的包
         \\  zilu search <词>          搜包
@@ -60,17 +53,25 @@ fn usage(ctx: *main_mod.Ctx) !void {
     , .{});
 }
 
-// ---------- 注册表 ----------
+// ---------- 索引 ----------
 
-const Package = struct {
-    name: []const u8,
-    repo: []const u8,
-    version: []const u8,
-    description: []const u8,
+const Artifact = struct {
+    flavor: []const u8,
+    os: []const u8,
+    arch: []const u8,
+    path: []const u8,
 };
 
-fn fetchRegistry(ctx: *main_mod.Ctx) ![]Package {
-    const body = try fetch(ctx, registry_url);
+const Module = struct {
+    name: []const u8,
+    package: []const u8,
+    version: []const u8,
+    description: []const u8,
+    files: []Artifact,
+};
+
+fn fetchIndex(ctx: *main_mod.Ctx) ![]Module {
+    const body = try fetch(ctx, indexUrl(ctx));
     defer ctx.gpa.free(body);
 
     var parsed = try std.json.parseFromSlice(std.json.Value, ctx.arena, body, .{});
@@ -78,14 +79,14 @@ fn fetchRegistry(ctx: *main_mod.Ctx) ![]Package {
 
     const root = switch (parsed.value) {
         .object => |o| o,
-        else => return error.BadRegistry,
+        else => return error.BadIndex,
     };
-    const items = switch (root.get("packages") orelse return error.BadRegistry) {
+    const items = switch (root.get("modules") orelse return error.BadIndex) {
         .array => |a| a,
-        else => return error.BadRegistry,
+        else => return error.BadIndex,
     };
 
-    var packages: std.ArrayList(Package) = .empty;
+    var modules: std.ArrayList(Module) = .empty;
     for (items.items) |item| {
         const obj = switch (item) {
             .object => |o| o,
@@ -95,7 +96,7 @@ fn fetchRegistry(ctx: *main_mod.Ctx) ![]Package {
             .string => |s| s,
             else => continue,
         };
-        const repo = switch (obj.get("repo") orelse continue) {
+        const package = switch (obj.get("package") orelse continue) {
             .string => |s| s,
             else => continue,
         };
@@ -107,32 +108,68 @@ fn fetchRegistry(ctx: *main_mod.Ctx) ![]Package {
             .string => |s| s,
             else => continue,
         };
-        try packages.append(ctx.arena, .{
+
+        var files: std.ArrayList(Artifact) = .empty;
+        const file_items = switch (obj.get("files") orelse continue) {
+            .array => |a| a,
+            else => continue,
+        };
+        for (file_items.items) |file_item| {
+            const file_obj = switch (file_item) {
+                .object => |o| o,
+                else => continue,
+            };
+            const flavor = switch (file_obj.get("flavor") orelse continue) {
+                .string => |s| s,
+                else => continue,
+            };
+            const os_name = switch (file_obj.get("os") orelse continue) {
+                .string => |s| s,
+                else => continue,
+            };
+            const arch = switch (file_obj.get("arch") orelse continue) {
+                .string => |s| s,
+                else => continue,
+            };
+            const path = switch (file_obj.get("path") orelse continue) {
+                .string => |s| s,
+                else => continue,
+            };
+            try files.append(ctx.arena, .{
+                .flavor = flavor,
+                .os = os_name,
+                .arch = arch,
+                .path = path,
+            });
+        }
+
+        try modules.append(ctx.arena, .{
             .name = name,
-            .repo = repo,
+            .package = package,
             .version = version,
             .description = description,
+            .files = try files.toOwnedSlice(ctx.arena),
         });
     }
 
-    return packages.toOwnedSlice(ctx.arena);
+    return modules.toOwnedSlice(ctx.arena);
 }
 
 /// `zilu search <词>`
 fn search(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
-    const packages = try fetchRegistry(ctx);
+    const modules = try fetchIndex(ctx);
     const term = if (args.len > 0) args[0] else "";
 
     var found: usize = 0;
-    for (packages) |package| {
+    for (modules) |module| {
         if (term.len > 0 and
-            std.mem.indexOf(u8, package.name, term) == null and
-            std.mem.indexOf(u8, package.description, term) == null) continue;
+            std.mem.indexOf(u8, module.name, term) == null and
+            std.mem.indexOf(u8, module.description, term) == null) continue;
 
-        try ctx.out.print("{s: <16} {s: <24} {s}\n", .{
-            package.name,
-            package.repo,
-            package.description,
+        try ctx.out.print("{s: <16} {s: <10} {s}\n", .{
+            module.package,
+            module.version,
+            module.description,
         });
         found += 1;
     }
@@ -176,12 +213,12 @@ fn list(ctx: *main_mod.Ctx) !void {
             .string => |s| s,
             else => continue,
         };
-        const repo = switch (obj.get("repo") orelse continue) {
+        const source = switch (obj.get("source") orelse continue) {
             .string => |s| s,
             else => continue,
         };
 
-        try ctx.out.print("{s: <16} {s: <10} {s}\n", .{ name, version, repo });
+        try ctx.out.print("{s: <16} {s: <10} {s}\n", .{ name, version, source });
         found += 1;
     }
 
@@ -209,20 +246,21 @@ fn remove(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 
 // ---------- 安装 ----------
 
-/// 当前平台的标签：Release 里的资产名用它挑。
-fn platformTag() []const u8 {
-    const os_name = switch (builtin.os.tag) {
+fn hostOs() []const u8 {
+    return switch (builtin.os.tag) {
         .macos => "macos",
         .linux => "linux",
         .windows => "windows",
         else => "unknown",
     };
-    const arch = switch (builtin.cpu.arch) {
+}
+
+fn hostArch() []const u8 {
+    return switch (builtin.cpu.arch) {
         .aarch64 => "aarch64",
         .x86_64 => "x86_64",
         else => "unknown",
     };
-    return os_name ++ "-" ++ arch;
 }
 
 /// `zilu install <包>...`
@@ -232,198 +270,89 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
         return error.MissingPackage;
     }
 
-    const packages = try fetchRegistry(ctx);
+    const modules = try fetchIndex(ctx);
 
     for (args) |wanted| {
-        // 名字 → 注册表；带斜杠的当仓库直接用
-        var repo: []const u8 = undefined;
-        var version: ?[]const u8 = null;
-        var name: []const u8 = wanted;
-
-        if (std.mem.indexOf(u8, wanted, "/") != null) {
-            repo = wanted;
-        } else {
-            var found = false;
-            for (packages) |package| {
-                if (std.mem.eql(u8, package.name, wanted)) {
-                    repo = package.repo;
-                    version = package.version;
-                    name = package.name;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                try ctx.out.eprint("zilu: 注册表里没有 '{s}'（zilu search {s} 看看有什么）\n", .{ wanted, wanted });
-                continue;
-            }
+        var found = false;
+        for (modules) |module| {
+            if (!std.mem.eql(u8, module.package, wanted) and !std.mem.eql(u8, module.name, wanted)) continue;
+            found = true;
+            try installModule(ctx, module);
+            break;
         }
-
-        try installFromRelease(ctx, name, repo, version);
+        if (!found) {
+            try ctx.out.eprint("zilu: 索引里没有 '{s}'（zilu search {s} 看看有什么）\n", .{ wanted, wanted });
+        }
     }
 }
 
-fn installFromRelease(ctx: *main_mod.Ctx, name: []const u8, repo: []const u8, version: ?[]const u8) !void {
-    // 找 Release：指定版本就用那个 tag，否则用 latest
-    const api_url = if (version) |v|
-        try std.fmt.allocPrint(ctx.arena, "https://api.github.com/repos/{s}/releases/tags/v{s}", .{ repo, v })
-    else
-        try std.fmt.allocPrint(ctx.arena, "https://api.github.com/repos/{s}/releases/latest", .{repo});
+fn installModule(ctx: *main_mod.Ctx, module: Module) !void {
+    const os_name = hostOs();
+    const arch = hostArch();
 
-    try ctx.out.print("zilu: 找 {s} 的发布版…\n", .{repo});
-
-    const body = try fetch(ctx, api_url);
-    defer ctx.gpa.free(body);
-
-    var parsed = try std.json.parseFromSlice(std.json.Value, ctx.arena, body, .{});
-    defer parsed.deinit();
-
-    const release = switch (parsed.value) {
-        .object => |o| o,
-        else => return error.BadRelease,
-    };
-
-    const release_version = switch (release.get("tag_name") orelse return error.BadRelease) {
-        .string => |s| s,
-        else => return error.BadRelease,
-    };
-    const assets = switch (release.get("assets") orelse return error.BadRelease) {
-        .array => |a| a,
-        else => return error.BadRelease,
-    };
-
-    const platform = platformTag();
-
-    // 挑资产：名字里带平台标签
-    var asset_url: ?[]const u8 = null;
-    var asset_name: []const u8 = "";
-    for (assets.items) |asset| {
-        const obj = switch (asset) {
-            .object => |o| o,
-            else => continue,
-        };
-        const asset_name_value = switch (obj.get("name") orelse continue) {
-            .string => |s| s,
-            else => continue,
-        };
-        if (std.mem.indexOf(u8, asset_name_value, platform) == null) continue;
-        const url = switch (obj.get("browser_download_url") orelse continue) {
-            .string => |s| s,
-            else => continue,
-        };
-        asset_url = url;
-        asset_name = asset_name_value;
-        break;
+    // 挑出本平台可用的产物（每个 Lua 版本一份）
+    var picked: std.ArrayList(Artifact) = .empty;
+    for (module.files) |file| {
+        if (!std.mem.eql(u8, file.os, os_name)) continue;
+        if (!std.mem.eql(u8, file.arch, arch)) continue;
+        try picked.append(ctx.arena, file);
     }
 
-    const url = asset_url orelse {
-        try ctx.out.eprint("zilu: {s} 的发布版里没有 {s} 的产物\n", .{ repo, platform });
-        return error.NoAssetForPlatform;
-    };
+    if (picked.items.len == 0) {
+        try ctx.out.eprint("zilu: {s} 没有 {s}-{s} 的产物\n", .{ module.package, os_name, arch });
+        return error.NoArtifactForPlatform;
+    }
 
-    try ctx.out.print("zilu: 下载 {s}\n", .{asset_name});
-    const archive = try fetch(ctx, url);
-    defer ctx.gpa.free(archive);
-
-    // 解开：里面是 5.1/ 5.4/ luau/ 三个目录
-    const staging = try std.fs.path.join(ctx.arena, &.{ ctx.paths.cache, name });
-    std.Io.Dir.cwd().deleteTree(ctx.io, staging) catch {};
-    try std.Io.Dir.cwd().createDirPath(ctx.io, staging);
-
-    try extractTarGz(ctx, archive, staging);
-
-    // 落到该去的地方
-    const package_dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.packages, name });
+    const package_dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.packages, module.package });
     try std.Io.Dir.cwd().createDirPath(ctx.io, package_dir);
 
-    try installFlavor(ctx, staging, "5.1", "5.1");
-    try installFlavor(ctx, staging, "5.4", "5.4");
-    try installFlavor(ctx, staging, "luau", "luau");
+    var installed: usize = 0;
+    for (picked.items) |file| {
+        const url = try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ downloadBase(ctx), file.path });
+        try ctx.out.print("zilu: 下载 {s}\n", .{file.path});
+
+        const bytes = try fetch(ctx, url);
+        defer ctx.gpa.free(bytes);
+
+        const dest = try destPath(ctx, module.name, file);
+        if (std.fs.path.dirname(dest)) |dir| try std.Io.Dir.cwd().createDirPath(ctx.io, dir);
+        try std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = dest, .data = bytes });
+
+        installed += 1;
+    }
 
     const manifest = try std.fmt.allocPrint(ctx.arena,
         \\{{
         \\  "name": "{s}",
         \\  "version": "{s}",
-        \\  "repo": "{s}",
-        \\  "asset": "{s}"
+        \\  "source": "{s}",
+        \\  "artifacts": {d}
         \\}}
         \\
-    , .{ name, release_version, repo, asset_name });
+    , .{ module.package, module.version, indexUrl(ctx), installed });
     try std.Io.Dir.cwd().writeFile(ctx.io, .{
         .sub_path = try std.fs.path.join(ctx.arena, &.{ package_dir, "zilu.toml" }),
         .data = manifest,
     });
 
-    try ctx.out.print("zilu: 装好了 {s} {s}\n", .{ name, release_version });
+    try ctx.out.print("zilu: 装好了 {s} {s}（{d} 个产物）\n", .{ module.package, module.version, installed });
 }
 
-/// 把某一档（5.1 / 5.4 / luau）里的文件放到对应位置。
-fn installFlavor(
-    ctx: *main_mod.Ctx,
-    staging: []const u8,
-    flavor: []const u8,
-    dest_flavor: []const u8,
-) !void {
-    const src = try std.fs.path.join(ctx.arena, &.{ staging, flavor });
-    _ = std.Io.Dir.cwd().statFile(ctx.io, src, .{}) catch return;
-
-    // 普通 Lua 装到 luarocks 的目录（Lua 默认 cpath 里有），Luau 装到 ~/.zilu/luau
-    const dest_root = if (std.mem.eql(u8, dest_flavor, "luau"))
-        try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "luau" })
+/// 产物该放到哪儿。
+///
+/// 普通 Lua 装到 ~/.zilu/lib/lua/<版本>/zilu/<名字>.<ext> ——
+/// 用户的 package.cpath 指到那儿就能 require；
+/// Luau 那一版装到 ~/.zilu/luau/zilu/。
+fn destPath(ctx: *main_mod.Ctx, module_name: []const u8, file: Artifact) ![]const u8 {
+    const base = if (std.mem.eql(u8, file.flavor, "luau"))
+        try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "luau", "zilu" })
     else
-        try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "lib", "lua", dest_flavor });
+        try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "lib", "lua", file.flavor, "zilu" });
 
-    var dir = std.Io.Dir.cwd().openDir(ctx.io, src, .{ .iterate = true }) catch return;
-    defer dir.close(ctx.io);
+    // 装完的文件叫 <模块名>.<ext> —— Lua 的 require 找的就是 zilu/csv.so
+    const ext = if (std.mem.lastIndexOfScalar(u8, file.path, '.')) |i| file.path[i..] else ".so";
 
-    var it = dir.iterate();
-    while (try it.next(ctx.io)) |entry| {
-        if (entry.kind != .directory and entry.kind != .file) continue;
-        const from = try std.fs.path.join(ctx.arena, &.{ src, entry.name });
-        const to = try std.fs.path.join(ctx.arena, &.{ dest_root, entry.name });
-        try copyPath(ctx, from, to);
-    }
-}
-
-fn copyPath(ctx: *main_mod.Ctx, from: []const u8, to: []const u8) !void {
-    const stat = std.Io.Dir.cwd().statFile(ctx.io, from, .{}) catch return;
-
-    if (stat.kind == .directory) {
-        try std.Io.Dir.cwd().createDirPath(ctx.io, to);
-        var dir = std.Io.Dir.cwd().openDir(ctx.io, from, .{ .iterate = true }) catch return;
-        defer dir.close(ctx.io);
-        var it = dir.iterate();
-        while (try it.next(ctx.io)) |entry| {
-            try copyPath(ctx, try std.fs.path.join(ctx.arena, &.{ from, entry.name }), try std.fs.path.join(ctx.arena, &.{ to, entry.name }));
-        }
-        return;
-    }
-
-    const data = std.Io.Dir.cwd().readFileAlloc(ctx.io, from, ctx.gpa, .limited(256 * 1024 * 1024)) catch return;
-    defer ctx.gpa.free(data);
-
-    if (std.fs.path.dirname(to)) |dir| try std.Io.Dir.cwd().createDirPath(ctx.io, dir);
-    try std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = to, .data = data });
-}
-
-/// 解开 .tar.gz
-fn extractTarGz(ctx: *main_mod.Ctx, archive: []const u8, dest: []const u8) !void {
-    var file = try std.Io.Dir.cwd().createFile(ctx.io, try std.fs.path.join(ctx.arena, &.{ ctx.paths.cache, "tmp.tar.gz" }), .{});
-    defer file.close(ctx.io);
-    try file.writeStreamingAll(ctx.io, archive);
-
-    var read_file = try std.Io.Dir.cwd().openFile(ctx.io, try std.fs.path.join(ctx.arena, &.{ ctx.paths.cache, "tmp.tar.gz" }), .{});
-    defer read_file.close(ctx.io);
-
-    var buffer: [64 * 1024]u8 = undefined;
-    var reader = read_file.reader(ctx.io, &buffer);
-
-    var gz = std.compress.flate.Decompress.init(&reader.interface, .gzip, &.{});
-
-    var dir = try std.Io.Dir.cwd().openDir(ctx.io, dest, .{ .iterate = true });
-    defer dir.close(ctx.io);
-
-    try std.tar.extract(ctx.io, dir, &gz.reader, .{});
+    return std.fs.path.join(ctx.arena, &.{ base, try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ module_name, ext }) });
 }
 
 // ---------- HTTP ----------
@@ -435,25 +364,10 @@ fn fetch(ctx: *main_mod.Ctx, url: []const u8) ![]u8 {
     var body: std.Io.Writer.Allocating = .init(ctx.gpa);
     defer body.deinit();
 
-    var headers: std.http.Client.Request.Headers = .{};
-    if (githubToken(ctx)) |token| {
-        headers.authorization = .{ .override = try std.fmt.allocPrint(ctx.arena, "Bearer {s}", .{token}) };
-    }
-
-    // contents 接口默认返回 JSON，加这个头要原始内容
-    var extra: [1]std.http.Header = undefined;
-    var extra_count: usize = 0;
-    if (std.mem.indexOf(u8, url, "/contents/") != null) {
-        extra[extra_count] = .{ .name = "Accept", .value = "application/vnd.github.raw" };
-        extra_count += 1;
-    }
-
     const res = try client.fetch(.{
         .location = .{ .url = url },
         .method = .GET,
         .response_writer = &body.writer,
-        .headers = headers,
-        .extra_headers = extra[0..extra_count],
     });
 
     if (res.status != .ok) {

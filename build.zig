@@ -89,19 +89,30 @@ const modules = [_]ModuleSpec{
 const Flavor = struct {
     /// 装到哪儿（相对于安装目录）
     install_dir: []const u8,
-    /// 动态库的扩展名
-    ext: []const u8,
     /// 桥的源文件
     bridge: []const u8,
     /// Lua 头文件在哪
     include: []const u8,
+    /// 是不是 Luau 那一版（扩展名跟普通 Lua 不一样）
+    is_luau: bool = false,
 };
 
 const flavors = [_]Flavor{
-    .{ .install_dir = "lib/lua/5.1", .ext = ".so", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
-    .{ .install_dir = "lib/lua/5.4", .ext = ".so", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
-    .{ .install_dir = "lib/luau", .ext = ".dylib", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include" },
+    .{ .install_dir = "lib/lua/5.1", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
+    .{ .install_dir = "lib/lua/5.4", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
+    .{ .install_dir = "lib/luau", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include", .is_luau = true },
 };
+
+/// 动态库的扩展名。
+///
+/// 普通 Lua 一律 .so —— Lua 的 package.cpath 默认就是 "./?.so"，
+/// macOS 上也一样（Lua 模块在 macOS 上就叫 .so）。
+/// 只有 Luau 那一版按平台的惯例来（macOS 用 .dylib）。
+fn moduleExt(is_luau: bool, os_tag: std.Target.Os.Tag) []const u8 {
+    if (os_tag == .windows) return ".dll";
+    if (is_luau and os_tag == .macos) return ".dylib";
+    return ".so";
+}
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -162,7 +173,7 @@ pub fn build(b: *std.Build) void {
             // lua_* 由宿主在加载时提供：这个动态库不链接任何 Lua
             lib.linker_allow_shlib_undefined = true;
 
-            const dest = b.fmt("{s}/zilu/{s}{s}", .{ flavor.install_dir, spec.name, flavor.ext });
+            const dest = b.fmt("{s}/zilu/{s}{s}", .{ flavor.install_dir, spec.name, moduleExt(flavor.is_luau, target.result.os.tag) });
             const install_lib = b.addInstallFileWithDir(lib.getEmittedBin(), .prefix, dest);
             b.getInstallStep().dependOn(&install_lib.step);
 

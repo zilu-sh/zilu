@@ -1,0 +1,22 @@
+{
+	// zilu 的分发 Worker —— 产物在 R2，这里只做转发。
+	//
+	// 域名 zilu.ljh.sh 要是 zilu.ljh.sh 这个 zone 在**同一个账号**里，
+	// custom_domain 才能加上去（跨账号加不了路由）。
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "zilu",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-01-01",
+	"r2_buckets": [
+		{
+			"binding": "BUCKET",
+			"bucket_name": "zilu"
+		}
+	],
+	"routes": [
+		{
+			"pattern": "zilu.ljh.sh",
+			"custom_domain": true
+		}
+	]
+}

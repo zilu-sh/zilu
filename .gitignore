@@ -3,3 +3,4 @@ zig-out/
 crate/target/
 demo_luau.txt
 zilu_test_*.txt
+.stage/
