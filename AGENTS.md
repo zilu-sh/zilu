@@ -41,7 +41,12 @@ Luau 的类型枚举里多一个 `LUA_TVECTOR`，编号跟普通 Lua 对不上�
 `src/bridge/` 下每个 flavor 一个 TU（`lua51.cpp` / `lua54.cpp` / `luau.cpp`），
 共用 `lua_bridge.inc`。加 flavor = 加一个 TU + 一套头文件，**不是**改模块。
 
-**五、桥必须共享。**
+**五、CLI 的子命令按命名空间分。**
+`zilu pm ls/add/rm/search` 是包管理，`zilu run` 是宿主，`zilu zig` 是工具链。
+Lua 版本的旗标统一是 `--lua51` / `--lua54` / `--lua55` / `--luau` / `--luajit`
+（只认这种紧凑写法，`--lua=5.4` 不支持）。
+
+**六、桥必须共享。**
 每个模块都自己带一份桥的话，命令行里会链进好几份 —— 同一个符号出现多次，
 而且会把编译器搞崩（踩过）。
 
@@ -71,8 +76,11 @@ zig build                              # 调试版
 zig build -Doptimize=ReleaseFast      # 发布版
 zig build test                        # 单元测试
 LUA51=... LUA54=... bash tests/run.sh # 功能测试（三种宿主）
-./zig-out/bin/zilu list               # 已装的包
-./zig-out/bin/zilu search csv         # 搜包
+./zig-out/bin/zilu pm ls              # 已装的包
+./zig-out/bin/zilu pm search csv      # 搜包
+./zig-out/bin/zilu pm add --lua54 x   # 只装 5.4 那份 flavor
+./zig-out/bin/zilu run script.lua     # .lua 走系统里的普通 Lua
+./zig-out/bin/zilu run script.luau    # .luau 走内嵌的 Luau
 ./zig-out/bin/zilu run --non-sandbox script.luau
 ```
 

@@ -12,6 +12,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const main_mod = @import("main.zig");
+const luaflag = @import("luaflag.zig");
 
 /// 默认从 zilu.ljh.sh 取。ZILU_INDEX_URL 可以指到别处 —— 自建镜像、测试都用得上。
 fn indexUrl(ctx: *main_mod.Ctx) []const u8 {
@@ -31,13 +32,13 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     }
 
     const sub = args[0];
-    if (std.mem.eql(u8, sub, "list")) return list(ctx);
+    if (std.mem.eql(u8, sub, "ls")) return list(ctx);
     if (std.mem.eql(u8, sub, "search")) return search(ctx, args[1..]);
-    if (std.mem.eql(u8, sub, "install")) return install(ctx, args[1..]);
-    if (std.mem.eql(u8, sub, "remove")) return remove(ctx, args[1..]);
+    if (std.mem.eql(u8, sub, "add")) return install(ctx, args[1..]);
+    if (std.mem.eql(u8, sub, "rm")) return remove(ctx, args[1..]);
     if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help")) return usage(ctx);
 
-    try ctx.out.eprint("zilu: 未知的子命令 '{s}'\n\n", .{sub});
+    try ctx.out.eprint("zilu pm: 未知的子命令 '{s}'\n\n", .{sub});
     try usage(ctx);
     return error.UnknownSubcommand;
 }
@@ -45,10 +46,11 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 fn usage(ctx: *main_mod.Ctx) !void {
     try ctx.out.print(
         \\Usage:
-        \\  zilu install <包>...      装包（预编译二进制）
-        \\  zilu remove <包>...       卸包
-        \\  zilu list                 列已装的包
-        \\  zilu search <词>          搜包
+        \\  zilu pm ls               列已装的包
+        \\  zilu pm add <包>...      装包（预编译二进制）
+        \\  zilu pm rm <包>...       卸包
+        \\  zilu pm search <词>      搜包
+        \\  zilu pm add --lua53 <包>  只装某个 Lua 版本的产物
         \\
     , .{});
 }
@@ -155,7 +157,7 @@ fn fetchIndex(ctx: *main_mod.Ctx) ![]Module {
     return modules.toOwnedSlice(ctx.arena);
 }
 
-/// `zilu search <词>`
+/// `zilu pm search <词>`
 fn search(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const modules = try fetchIndex(ctx);
     const term = if (args.len > 0) args[0] else "";
@@ -179,7 +181,7 @@ fn search(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     }
 }
 
-/// `zilu list`
+/// `zilu pm ls`
 fn list(ctx: *main_mod.Ctx) !void {
     const packages_dir = ctx.paths.packages;
 
@@ -217,8 +219,22 @@ fn list(ctx: *main_mod.Ctx) !void {
             .string => |s| s,
             else => continue,
         };
+        const flavors = switch (obj.get("flavors") orelse continue) {
+            .array => |a| a,
+            else => continue,
+        };
 
-        try ctx.out.print("{s: <16} {s: <10} {s}\n", .{ name, version, source });
+        var flavor_text: std.ArrayList(u8) = .empty;
+        for (flavors.items, 0..) |item, i| {
+            if (i > 0) try flavor_text.appendSlice(ctx.arena, " ");
+            const value = switch (item) {
+                .string => |v| v,
+                else => continue,
+            };
+            try flavor_text.appendSlice(ctx.arena, value);
+        }
+
+        try ctx.out.print("{s: <16} {s: <10} {s: <16} {s}\n", .{ name, version, flavor_text.items, source });
         found += 1;
     }
 
@@ -227,7 +243,7 @@ fn list(ctx: *main_mod.Ctx) !void {
     }
 }
 
-/// `zilu remove <包>...`
+/// `zilu pm rm <包>...`
 fn remove(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     if (args.len == 0) {
         try ctx.out.eprint("zilu remove: 要给包名\n", .{});
@@ -236,6 +252,30 @@ fn remove(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 
     for (args) |name| {
         const dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.packages, name });
+
+        // 先按清单里的路径清产物 —— 只删包目录的话，装到 lib/lua/… 里的还留着
+        const manifest_path = try std.fs.path.join(ctx.arena, &.{ dir, "zilu.toml" });
+        const text = std.Io.Dir.cwd().readFileAlloc(ctx.io, manifest_path, ctx.arena, .limited(256 * 1024)) catch null;
+        if (text) |manifest_text| {
+            if (std.json.parseFromSlice(std.json.Value, ctx.arena, manifest_text, .{})) |parsed| {
+                const obj = switch (parsed.value) {
+                    .object => |o| o,
+                    else => continue,
+                };
+                const paths = switch (obj.get("paths") orelse continue) {
+                    .array => |a| a,
+                    else => continue,
+                };
+                for (paths.items) |item| {
+                    const path = switch (item) {
+                        .string => |v| v,
+                        else => continue,
+                    };
+                    std.Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+                }
+            } else |_| {}
+        }
+
         std.Io.Dir.cwd().deleteTree(ctx.io, dir) catch |err| {
             try ctx.out.eprint("zilu: 卸不掉 {s}: {t}\n", .{ name, err });
             continue;
@@ -263,21 +303,36 @@ fn hostArch() []const u8 {
     };
 }
 
-/// `zilu install <包>...`
+/// `zilu pm add <包>... [--lua=<版本>]`
+///
+/// Lua 版本默认**全装**：pm 是个独立二进制，不知道机器上有哪个 Lua，
+/// 而版本本来是**宿主的属性**（谁 require 谁就要那份）。
+/// `--lua=5.4` 可以只装一个。
 fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
-    if (args.len == 0) {
-        try ctx.out.eprint("zilu install: 要给包名\n", .{});
+    var flavor_filter: ?[]const u8 = null;
+    var wanted_list: std.ArrayList([]const u8) = .empty;
+
+    for (args) |arg| {
+        if (luaflag.parse(arg)) |flavor| {
+            flavor_filter = flavor;
+        } else {
+            try wanted_list.append(ctx.arena, arg);
+        }
+    }
+
+    if (wanted_list.items.len == 0) {
+        try ctx.out.eprint("zilu pm add: 要给包名\n", .{});
         return error.MissingPackage;
     }
 
     const modules = try fetchIndex(ctx);
 
-    for (args) |wanted| {
+    for (wanted_list.items) |wanted| {
         var found = false;
         for (modules) |module| {
             if (!std.mem.eql(u8, module.package, wanted) and !std.mem.eql(u8, module.name, wanted)) continue;
             found = true;
-            try installModule(ctx, module);
+            try installModule(ctx, module, flavor_filter);
             break;
         }
         if (!found) {
@@ -286,7 +341,7 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     }
 }
 
-fn installModule(ctx: *main_mod.Ctx, module: Module) !void {
+fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8) !void {
     const os_name = hostOs();
     const arch = hostArch();
 
@@ -295,6 +350,9 @@ fn installModule(ctx: *main_mod.Ctx, module: Module) !void {
     for (module.files) |file| {
         if (!std.mem.eql(u8, file.os, os_name)) continue;
         if (!std.mem.eql(u8, file.arch, arch)) continue;
+        if (flavor_filter) |flavor| {
+            if (!std.mem.eql(u8, file.flavor, flavor)) continue;
+        }
         try picked.append(ctx.arena, file);
     }
 
@@ -307,6 +365,9 @@ fn installModule(ctx: *main_mod.Ctx, module: Module) !void {
     try std.Io.Dir.cwd().createDirPath(ctx.io, package_dir);
 
     var installed: usize = 0;
+    var flavors: std.ArrayList([]const u8) = .empty;
+    var paths: std.ArrayList([]const u8) = .empty;
+
     for (picked.items) |file| {
         const url = try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ downloadBase(ctx), file.path });
         try ctx.out.print("zilu: 下载 {s}\n", .{file.path});
@@ -318,21 +379,38 @@ fn installModule(ctx: *main_mod.Ctx, module: Module) !void {
         if (std.fs.path.dirname(dest)) |dir| try std.Io.Dir.cwd().createDirPath(ctx.io, dir);
         try std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = dest, .data = bytes });
 
+        try flavors.append(ctx.arena, file.flavor);
+        try paths.append(ctx.arena, dest);
         installed += 1;
     }
 
-    const manifest = try std.fmt.allocPrint(ctx.arena,
-        \\{{
-        \\  "name": "{s}",
-        \\  "version": "{s}",
-        \\  "source": "{s}",
-        \\  "artifacts": {d}
-        \\}}
-        \\
-    , .{ module.package, module.version, indexUrl(ctx), installed });
+    // 清单里记下装了哪些 flavor、装到哪 —— rm 靠它清理
+    var manifest: std.ArrayList(u8) = .empty;
+    try manifest.appendSlice(ctx.arena, "{\n  \"name\": \"");
+    try manifest.appendSlice(ctx.arena, module.package);
+    try manifest.appendSlice(ctx.arena, "\",\n  \"version\": \"");
+    try manifest.appendSlice(ctx.arena, module.version);
+    try manifest.appendSlice(ctx.arena, "\",\n  \"source\": \"");
+    try manifest.appendSlice(ctx.arena, indexUrl(ctx));
+    try manifest.appendSlice(ctx.arena, "\",\n  \"flavors\": [");
+    for (flavors.items, 0..) |flavor, i| {
+        if (i > 0) try manifest.appendSlice(ctx.arena, ", ");
+        try manifest.appendSlice(ctx.arena, "\"");
+        try manifest.appendSlice(ctx.arena, flavor);
+        try manifest.appendSlice(ctx.arena, "\"");
+    }
+    try manifest.appendSlice(ctx.arena, "],\n  \"paths\": [");
+    for (paths.items, 0..) |path, i| {
+        if (i > 0) try manifest.appendSlice(ctx.arena, ", ");
+        try manifest.appendSlice(ctx.arena, "\"");
+        try manifest.appendSlice(ctx.arena, path);
+        try manifest.appendSlice(ctx.arena, "\"");
+    }
+    try manifest.appendSlice(ctx.arena, "]\n}\n");
+
     try std.Io.Dir.cwd().writeFile(ctx.io, .{
         .sub_path = try std.fs.path.join(ctx.arena, &.{ package_dir, "zilu.toml" }),
-        .data = manifest,
+        .data = manifest.items,
     });
 
     try ctx.out.print("zilu: 装好了 {s} {s}（{d} 个产物）\n", .{ module.package, module.version, installed });

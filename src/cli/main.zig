@@ -141,11 +141,9 @@ fn dispatch(ctx: *Ctx, full: []const [:0]const u8) !void {
     if (std.mem.eql(u8, cmd, "zig")) {
         return cmd_zig.run(ctx, args);
     }
-    if (std.mem.eql(u8, cmd, "install") or std.mem.eql(u8, cmd, "remove") or
-        std.mem.eql(u8, cmd, "list") or std.mem.eql(u8, cmd, "search"))
-    {
-        // pm 自己看子命令
-        return cmd_pm.run(ctx, full);
+    if (std.mem.eql(u8, cmd, "pm")) {
+        // pm 的子命令在 pm 自己的命名空间里：zilu pm ls / add / rm / search
+        return cmd_pm.run(ctx, args);
     }
     if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zilu {s}\n", .{version});
@@ -169,10 +167,10 @@ fn usage(out: *Out) !void {
         \\  zilu zig install <version>             Download a Zig toolchain
         \\  zilu zig use <version>                 Select the active toolchain
         \\  zilu zig list                          List installed toolchains
-        \\  zilu install <pkg>...                  Install a package (prebuilt binary)
-        \\  zilu remove <pkg>...                   Remove a package
-        \\  zilu list                              List installed packages
-        \\  zilu search <term>                     Search the registry
+        \\  zilu pm ls                             List installed packages
+        \\  zilu pm add <pkg>...                   Install a package (prebuilt binary)
+        \\  zilu pm rm <pkg>...                    Remove a package
+        \\  zilu pm search <term>                  Search the registry
         \\  zilu version                           Print the version
         \\
         \\The library is the product: require("zilu") works in any Lua 5.1 / 5.4

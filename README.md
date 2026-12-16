@@ -17,13 +17,38 @@ print(crypto.sha256("abc"))
 用户不需要编译器。
 
 ```
-zilu install zilu-csv      装包（GitHub Release 的预编译产物）
-zilu list                  列已装的包
-zilu search csv            搜包
-zilu remove zilu-csv       卸包
-zilu run script.luau       跑脚本（内嵌 Luau 的便利宿主）
+zilu pm ls                 列已装的包
+zilu pm add zilu-csv       装包（预编译二进制）
+zilu pm rm zilu-csv        卸包
+zilu pm search csv         搜包
+zilu run script.luau       跑脚本
 zilu zig install 0.17.1    下载 Zig 工具链
 ```
+
+---
+
+## Lua 版本怎么定
+
+**版本是宿主的属性** —— 谁 require 谁就要那份 flavor。所以：
+
+| 场景 | 用哪份 |
+|---|---|
+| `zilu run script.luau` | 内嵌的 Luau |
+| `zilu run script.lua` | 系统里最新版的普通 Lua（`--lua55` 找不到就退到 5.4） |
+| `zilu run --lua54 script.lua` | 明确指定 5.4 |
+| `zilu run --luajit script.lua` | LuaJIT（它是 5.1 的 API，库用 5.1 那份） |
+
+`zilu pm add` **默认装该平台的全部 flavor**（5.1 / 5.4 / luau 各一份，放进各自的目录），
+`--lua54` 可以只装一个 —— 谁 require 谁就自己找。
+
+```bash
+zilu pm add zilu-csv              # 全装
+zilu pm add --lua54 zilu-csv      # 只装 5.4 那份
+zilu pm ls                        # 看每个包装了哪些 flavor
+```
+
+跑普通 Lua 脚本时用的是**系统里装好的解释器**（zilu 不在二进制里背好几个解释器）。
+沙箱照旧：`io` / `os` / `require` 这些都被抹掉，C 模块的搜索路径也是空的。
 
 ---
 
