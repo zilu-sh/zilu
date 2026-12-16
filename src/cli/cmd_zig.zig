@@ -12,7 +12,7 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 
     const sub = args[0];
     if (std.mem.eql(u8, sub, "install")) {
-        const version = if (args.len > 1) args[1] else "0.17.1";
+        const version = if (args.len > 1) args[1] else default_version;
         try install(ctx, version);
     } else if (std.mem.eql(u8, sub, "use")) {
         if (args.len < 2) {
@@ -39,7 +39,7 @@ fn usage(ctx: *main_mod.Ctx) !void {
     , .{});
 }
 
-/// 当前构建所用的 Zig 版本 —— 插件默认就用这个版本编译。
+/// 默认工具链版本 —— 编译 zilu 库本身用的版本。
 pub const default_version = "0.17.1";
 
 fn targetKey(arena: std.mem.Allocator) ![]const u8 {

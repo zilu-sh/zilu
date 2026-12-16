@@ -1,11 +1,25 @@
 const std = @import("std");
-pub const paths_mod = @import("paths.zig");
-pub const plugin_mod = @import("plugin.zig");
-pub const cmd_run = @import("cmd_run.zig");
-pub const cmd_zig = @import("cmd_zig.zig");
-pub const cmd_install = @import("cmd_install.zig");
+const zilu_lib = @import("zilu_lib");
 
-pub const version = "0.1.0";
+const paths_mod = @import("paths.zig");
+const cmd_run = @import("cmd_run.zig");
+const cmd_zig = @import("cmd_zig.zig");
+
+pub const version = "0.2.0";
+
+/// 宿主侧的桥（src/cli/luau_shim.cpp）。
+pub const luaopen_fn = ?*const fn (*anyopaque) callconv(.c) c_int;
+
+pub extern fn zilu_state_open(sandboxed: c_int, open_module: luaopen_fn) ?*anyopaque;
+pub extern fn zilu_state_close(state: *anyopaque) void;
+pub extern fn zilu_state_run(
+    state: *anyopaque,
+    source: [*c]const u8,
+    len: usize,
+    chunkname: [*c]const u8,
+    err: [*c]u8,
+    errcap: usize,
+) c_int;
 
 /// 带缓冲的 stdout / stderr。
 ///
@@ -48,9 +62,6 @@ pub const Ctx = struct {
     arena: std.mem.Allocator,
     paths: paths_mod.Paths,
     out: Out,
-    /// 已加载的插件动态库。进程结束前不关闭：插件的函数指针还在 Luau 栈上。
-    /// 挂在 arena 上，退出时统一回收，不会被分配器报成泄漏。
-    libs: std.ArrayListUnmanaged(std.DynLib) = .empty,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -94,9 +105,6 @@ fn dispatch(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !void {
     if (std.mem.eql(u8, cmd, "run")) {
         return cmd_run.run(ctx, args);
     }
-    if (std.mem.eql(u8, cmd, "install")) {
-        return cmd_install.run(ctx, args);
-    }
     if (std.mem.eql(u8, cmd, "zig")) {
         return cmd_zig.run(ctx, args);
     }
@@ -115,18 +123,21 @@ fn dispatch(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !void {
 
 fn usage(out: *Out) !void {
     try out.print(
-        \\zilu {s} — Zig + Luau runtime
+        \\zilu {s} — 用 Zig 写的 Lua 库
         \\
         \\Usage:
         \\  zilu run [--non-sandbox] <file.luau>   Run a Luau script
-        \\  zilu install <pkg>                     Install a zilu.* plugin
         \\  zilu zig install <version>             Download a Zig toolchain
         \\  zilu zig use <version>                 Select the active toolchain
         \\  zilu zig list                          List installed toolchains
         \\  zilu version                           Print the version
         \\
-        \\The default sandbox has no system capabilities: no filesystem, no network,
-        \\no plugins. --non-sandbox unlocks the installed zilu.* modules.
+        \\The library is the product: require("zilu") works in any Lua 5.1 / 5.4
+        \\and in Luau. This command line is a convenience host that embeds Luau
+        \\and preloads the library.
+        \\
+        \\The default sandbox has no system capabilities: no os, no debug, no
+        \\zilu module. --non-sandbox unlocks them.
         \\
     , .{version});
 }

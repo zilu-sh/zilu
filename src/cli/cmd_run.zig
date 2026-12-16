@@ -1,9 +1,6 @@
 const std = @import("std");
-const abi_mod = @import("abi.zig");
 const main_mod = @import("main.zig");
-const plugin_mod = @import("plugin.zig");
-
-const shim = abi_mod;
+const zilu_lib = @import("zilu_lib");
 
 pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     var sandboxed = true;
@@ -33,15 +30,16 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     };
     defer ctx.gpa.free(source);
 
-    const state = shim.zilu_state_open(if (sandboxed) 1 else 0) orelse return error.OutOfMemory;
-    defer shim.zilu_state_close(state);
+    // 库直接链进宿主：不用 dlopen，也不用导出 Luau 符号
+    const open_module: main_mod.luaopen_fn = &zilu_lib.luaopen_zilu;
 
-    if (!sandboxed) try plugin_mod.loadAll(ctx, state);
+    const state = main_mod.zilu_state_open(if (sandboxed) 1 else 0, open_module) orelse return error.OutOfMemory;
+    defer main_mod.zilu_state_close(state);
 
     const chunkname = try std.fmt.allocPrintSentinel(ctx.arena, "@{s}", .{path}, 0);
 
     var err_buf: [4096]u8 = undefined;
-    if (shim.zilu_state_run(state, source.ptr, source.len, chunkname.ptr, &err_buf, err_buf.len) != 0) {
+    if (main_mod.zilu_state_run(state, source.ptr, source.len, chunkname.ptr, &err_buf, err_buf.len) != 0) {
         try ctx.out.eprint("{s}\n", .{err_buf});
         return error.ScriptFailed;
     }
