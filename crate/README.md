@@ -1,15 +1,17 @@
 # zilu
 
-> **zilu = zig + lua** —— Zig 写宿主，内嵌 Luau 引擎，系统能力通过 `zilu.*` 插件暴露。
+> 用 Zig 写的 Lua 库 —— 能力来自 Zig 标准库。
 
-```
-zilu run [--non-sandbox] <file.luau>   跑一个 Luau 脚本
-zilu install <dir>                     编译并安装一个插件
-zilu zig install <version>             下载一个 Zig 工具链
-```
+zilu 是一个 **Lua 模块**：用 Zig 实现，暴露成普通 Lua 与 Luau 能直接 `require` 的库。
+底层能力来自 Zig 标准库（fs、json、net、http、crypto……），不拖任何外部 C 库。
 
-默认跑在**没有系统能力**的沙箱里：不开 `os`/`debug`，不加载插件，`require("zilu.*")`
-直接报错并告诉你怎么解锁。ReleaseFast 下单文件 2.7 MB。
+```lua
+local zilu = require("zilu")
+
+zilu.fs.write_file("out.txt", "hi\n")
+local text = zilu.fs.read_file("out.txt")
+local obj = zilu.json.decode('{"a":[1,2]}')
+```
 
 ## 这个 crate 是什么
 
