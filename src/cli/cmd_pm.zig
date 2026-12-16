@@ -50,7 +50,8 @@ fn usage(ctx: *main_mod.Ctx) !void {
         \\  zilu pm add <包>...      装包（预编译二进制）
         \\  zilu pm rm <包>...       卸包
         \\  zilu pm search <词>      搜包
-        \\  zilu pm add --lua53 <包>  只装某个 Lua 版本的产物
+        \\  zilu pm add --lua54 <包>  只装某个 Lua 版本的产物（默认 luau）
+        \\  zilu pm add --all <包>     装该平台的全部产物
         \\
     , .{});
 }
@@ -309,16 +310,22 @@ fn hostArch() []const u8 {
 /// 而版本本来是**宿主的属性**（谁 require 谁就要那份）。
 /// `--lua=5.4` 可以只装一个。
 fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
-    var flavor_filter: ?[]const u8 = null;
+    // 默认只装 Luau 那份 —— zilu 自己的宿主就是 Luau。
+    // 要别的版本就 --lua54 这样点名；要全装就 --all。
+    var flavor_filter: ?[]const u8 = "luau";
+    var install_all = false;
     var wanted_list: std.ArrayList([]const u8) = .empty;
 
     for (args) |arg| {
         if (luaflag.parse(arg)) |flavor| {
             flavor_filter = flavor;
+        } else if (std.mem.eql(u8, arg, "--all")) {
+            install_all = true;
         } else {
             try wanted_list.append(ctx.arena, arg);
         }
     }
+    if (install_all) flavor_filter = null;
 
     if (wanted_list.items.len == 0) {
         try ctx.out.eprint("zilu pm add: 要给包名\n", .{});
@@ -363,6 +370,9 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8)
 
     const package_dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.packages, module.package });
     try std.Io.Dir.cwd().createDirPath(ctx.io, package_dir);
+
+    // 重装先清掉上一轮装的 —— 换了 flavor 别留下孤儿文件
+    try removeInstalled(ctx, package_dir);
 
     var installed: usize = 0;
     var flavors: std.ArrayList([]const u8) = .empty;
@@ -414,6 +424,32 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8)
     });
 
     try ctx.out.print("zilu: 装好了 {s} {s}（{d} 个产物）\n", .{ module.package, module.version, installed });
+}
+
+/// 清掉这个包之前装过的产物（按清单里记的路径）。
+fn removeInstalled(ctx: *main_mod.Ctx, package_dir: []const u8) !void {
+    const manifest_path = try std.fs.path.join(ctx.arena, &.{ package_dir, "zilu.toml" });
+    const text = std.Io.Dir.cwd().readFileAlloc(ctx.io, manifest_path, ctx.arena, .limited(256 * 1024)) catch return;
+
+    const parsed = std.json.parseFromSlice(std.json.Value, ctx.arena, text, .{}) catch return;
+    defer parsed.deinit();
+
+    const obj = switch (parsed.value) {
+        .object => |o| o,
+        else => return,
+    };
+    const paths = switch (obj.get("paths") orelse return) {
+        .array => |a| a,
+        else => return,
+    };
+
+    for (paths.items) |item| {
+        const path = switch (item) {
+            .string => |v| v,
+            else => continue,
+        };
+        std.Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+    }
 }
 
 /// 产物该放到哪儿。

@@ -38,14 +38,22 @@ zilu zig install 0.17.1    下载 Zig 工具链
 | `zilu run --lua54 script.lua` | 明确指定 5.4 |
 | `zilu run --luajit script.lua` | LuaJIT（它是 5.1 的 API，库用 5.1 那份） |
 
-`zilu pm add` **默认装该平台的全部 flavor**（5.1 / 5.4 / luau 各一份，放进各自的目录），
-`--lua54` 可以只装一个 —— 谁 require 谁就自己找。
+**Luau 是哪一档？** —— 都不是。查它的头文件：**Lua 5.1 的形状**（`LUA_GLOBALSINDEX`、
+`lua_objlen`、`lua_setfenv`）+ **5.3+ 的整数接口**（`lua_pushinteger`、`luaL_checkinteger`）
++ **自己的扩展**（`LUA_TVECTOR`、`luaL_sandbox`、`lua_pushcclosure` 的 debugname）。
+所以 Luau 那份产物不能喂 5.1（符号是 C++ 修饰名，5.1 是 C 链接），也不能喂 5.4/5.5（符号集不同）。
+
+`zilu pm add` **默认只装 Luau 那份** —— zilu 自己的宿主就是 Luau。
+要别的版本就点名要，要全装就 `--all`：
 
 ```bash
-zilu pm add zilu-csv              # 全装
+zilu pm add zilu-csv              # 默认：只装 luau 那份
 zilu pm add --lua54 zilu-csv      # 只装 5.4 那份
+zilu pm add --all zilu-csv        # 该平台的全部（5.1 / 5.4 / luau）
 zilu pm ls                        # 看每个包装了哪些 flavor
 ```
+
+重装会先清掉上一轮装的东西 —— 换了 flavor 不留孤儿文件。
 
 跑普通 Lua 脚本时用的是**系统里装好的解释器**（zilu 不在二进制里背好几个解释器）。
 沙箱照旧：`io` / `os` / `require` 这些都被抹掉，C 模块的搜索路径也是空的。
