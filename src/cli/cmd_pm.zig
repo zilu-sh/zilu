@@ -13,7 +13,23 @@ const std = @import("std");
 const builtin = @import("builtin");
 const main_mod = @import("main.zig");
 
-const registry_url = "https://raw.githubusercontent.com/zilu-sh/zilu/main/registry.json";
+/// 注册表放在核心仓里（私有）。私有仓的 raw 地址不带 token 是 404，
+/// 所以走 API 的 contents 接口，用 Accept 头要原始内容。
+const registry_url = "https://api.github.com/repos/zilu-sh/zilu/contents/registry.json";
+
+/// GitHub 的 token：环境变量优先，否则问 gh。
+fn githubToken(ctx: *main_mod.Ctx) ?[]const u8 {
+    if (ctx.environ.get("GH_TOKEN")) |token| return token;
+    if (ctx.environ.get("GITHUB_TOKEN")) |token| return token;
+
+    const result = std.process.run(ctx.gpa, ctx.io, .{ .argv = &.{ "gh", "auth", "token" } }) catch return null;
+    defer ctx.gpa.free(result.stdout);
+    if (!result.term.success()) return null;
+
+    const token = std.mem.trim(u8, result.stdout, " \t\r\n");
+    if (token.len == 0) return null;
+    return ctx.arena.dupe(u8, token) catch null;
+}
 
 pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     if (args.len == 0) {
@@ -419,10 +435,25 @@ fn fetch(ctx: *main_mod.Ctx, url: []const u8) ![]u8 {
     var body: std.Io.Writer.Allocating = .init(ctx.gpa);
     defer body.deinit();
 
+    var headers: std.http.Client.Request.Headers = .{};
+    if (githubToken(ctx)) |token| {
+        headers.authorization = .{ .override = try std.fmt.allocPrint(ctx.arena, "Bearer {s}", .{token}) };
+    }
+
+    // contents 接口默认返回 JSON，加这个头要原始内容
+    var extra: [1]std.http.Header = undefined;
+    var extra_count: usize = 0;
+    if (std.mem.indexOf(u8, url, "/contents/") != null) {
+        extra[extra_count] = .{ .name = "Accept", .value = "application/vnd.github.raw" };
+        extra_count += 1;
+    }
+
     const res = try client.fetch(.{
         .location = .{ .url = url },
         .method = .GET,
         .response_writer = &body.writer,
+        .headers = headers,
+        .extra_headers = extra[0..extra_count],
     });
 
     if (res.status != .ok) {

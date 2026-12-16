@@ -91,6 +91,7 @@ pub const Ctx = struct {
     io: std.Io,
     gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
+    environ: *const std.process.Environ.Map,
     paths: paths_mod.Paths,
     out: Out,
 };
@@ -117,6 +118,7 @@ pub fn main(init: std.process.Init) !void {
         .io = init.io,
         .gpa = init.gpa,
         .arena = arena,
+        .environ = init.environ_map,
         .paths = paths,
         .out = out,
     };
