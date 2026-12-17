@@ -120,17 +120,22 @@ fn launch(
         environ.put(kv, value) catch {};
     }
 
-    // zilu 的库按 Lua 版本分目录放 —— 用哪个解释器，就指哪个目录
-    const lib_dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "lib", "lua", found.lib_flavor });
+    // 搜索路径：**先 zilu pm 的，再 luarocks 的，最后是用户自己原来的。**
+    //
+    // pm 的包在 pm 自己的目录（~/.zilu/...）—— 一套独立的，
+    // 不跟 luarocks 的树混。
+    // luarocks 的包在它自己的树（~/.luarocks/...）——
+    // zilu-rock 完全按 luarocks 的目录装，所以两边天然不打架，
+    // 谁先谁后只影响重名时谁赢。
+    const search = try searchPaths(ctx, found.lib_flavor);
 
-    const ext = if (builtin.os.tag == .windows) ".dll" else ".so";
     const cpath = if (sandboxed)
         "" // 沙箱里连系统的 C 模块都找不到
     else
-        try std.fmt.allocPrint(ctx.arena, "{s}/?{s};{s}/?/init{s}", .{ lib_dir, ext, lib_dir, ext });
+        search.cpath;
 
     environ.put("LUA_CPATH", cpath) catch {};
-    environ.put("LUA_PATH", "./?.lua;./?/init.lua;;") catch {};
+    environ.put("LUA_PATH", search.path) catch {};
 
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.append(ctx.arena, found.path);
@@ -157,6 +162,90 @@ const Interpreter = struct {
     /// 用哪一份 zilu 库 —— 跟解释器的 C API 对得上
     lib_flavor: []const u8,
 };
+
+/// Lua 的搜索路径。
+const SearchPaths = struct {
+    /// package.path —— Lua 模块
+    path: []const u8,
+    /// package.cpath —— C 模块
+    cpath: []const u8,
+};
+
+/// 拼出这一档 Lua 的搜索路径。
+///
+/// 顺序：**pm 的（项目 → 全局）→ luarocks 的（项目 → 全局）→ 用户自己原来的**。
+///
+/// - pm 的项目树：当前目录的 `.zilu/modules/`
+/// - pm 的全局树：`~/.zilu/`
+/// - luarocks 的项目树：当前目录的 `.lua_modules/`
+/// - luarocks 的全局树：`~/.luarocks/`
+/// - 用户原有的：留在最后 —— 里面通常已经有 luarocks 配好的路径
+///
+/// 树里面按 lib/lua/<版本>（C 模块）与 share/lua/<版本>（Lua 模块）分开 ——
+/// 跟 luarocks 的树一个形状，两边对称。
+///
+/// 不用 eval `$(zilu path)`：宿主启动时就注好了。
+fn searchPaths(ctx: *main_mod.Ctx, flavor: []const u8) !SearchPaths {
+    const ext = if (builtin.os.tag == .windows) ".dll" else ".so";
+
+    var cpath: std.ArrayList(u8) = .empty;
+    var path: std.ArrayList(u8) = .empty;
+
+    const Tree = struct { root: []const u8 };
+
+    // ---- pm 的项目树（当前目录）----
+    const pm_project = Tree{ .root = ".zilu/modules" };
+    // ---- pm 的全局树 ----
+    const pm_global = Tree{ .root = ctx.paths.root };
+    // ---- luarocks 的项目树（当前目录）----
+    const lr_project = Tree{ .root = ".lua_modules" };
+    // ---- luarocks 的全局树 ----
+    const lr_global = Tree{ .root = ctx.environ.get("ZILU_LUAROCKS_TREE") orelse blk: {
+        const home = ctx.environ.get("HOME") orelse ctx.environ.get("USERPROFILE") orelse break :blk "";
+        break :blk try std.fs.path.join(ctx.arena, &.{ home, ".luarocks" });
+    } };
+
+    const trees = [_]Tree{ pm_project, pm_global, lr_project, lr_global };
+
+    for (trees) |tree| {
+        if (tree.root.len == 0) continue;
+
+        const lib = try std.fs.path.join(ctx.arena, &.{ tree.root, "lib", "lua", flavor });
+        const share = try std.fs.path.join(ctx.arena, &.{ tree.root, "share", "lua", flavor });
+
+        // 树不存在就别写进去 —— 免得路径里挂着空目录
+        if (dirExists(ctx, lib)) {
+            try cpath.appendSlice(ctx.arena, try std.fmt.allocPrint(ctx.arena, "{s}/?{s};{s}/?/init{s};", .{ lib, ext, lib, ext }));
+        }
+        if (dirExists(ctx, share)) {
+            try path.appendSlice(ctx.arena, try std.fmt.allocPrint(ctx.arena, "{s}/?.lua;{s}/?/init.lua;", .{ share, share }));
+        }
+    }
+
+    // ---- 用户自己原来的：留在最后 ----
+    // 里面有 luarocks 配好的路径，也可能是用户自己的目录。
+    if (ctx.environ.get("LUA_CPATH")) |old| {
+        try cpath.appendSlice(ctx.arena, old);
+        try cpath.append(ctx.arena, ';');
+    }
+    if (ctx.environ.get("LUA_PATH")) |old| {
+        try path.appendSlice(ctx.arena, old);
+        try path.append(ctx.arena, ';');
+    }
+    // ";;" 结尾 = 把默认路径接在后面（系统装的那些）
+    try cpath.appendSlice(ctx.arena, ";;");
+    try path.appendSlice(ctx.arena, "./?.lua;./?/init.lua;;");
+
+    return .{
+        .path = path.items,
+        .cpath = cpath.items,
+    };
+}
+
+fn dirExists(ctx: *main_mod.Ctx, dir: []const u8) bool {
+    std.Io.Dir.cwd().access(ctx.io, dir, .{}) catch return false;
+    return true;
+}
 
 /// 我们有库的几个 Lua 版本。
 const supported_flavors = [_][]const u8{ "5.1", "5.3", "5.4", "5.5" };

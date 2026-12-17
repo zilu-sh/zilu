@@ -52,12 +52,15 @@ run_lua "Lua 5.5" "${LUA55:-}" "zig-out/lib/lua/5.5"
 
 # 命令行：内嵌的 Luau + 机器上的普通 Lua。
 # 库装在临时的 ZILU_HOME 里 —— 跟用户自己的 ~/.zilu 无关。
+# ZILU_LUAROCKS_TREE 指到一个不存在的目录：宿主会自动注入 luarocks 的树，
+# 指着真的树的话，测试可能被别处的包"救"过去。
 if [ -x "zig-out/bin/zilu" ]; then
     tmp=$(mktemp -d)
     cp -R zig-out/lib "$tmp/"
     ok=1
     for script in "${scripts[@]}"; do
-        if ! ZILU_HOME="$tmp" zig-out/bin/zilu run --non-sandbox "$script"; then
+        if ! ZILU_HOME="$tmp" ZILU_LUAROCKS_TREE="$tmp/no-luarocks" \
+            zig-out/bin/zilu run --non-sandbox "$script"; then
             ok=0
         fi
     done
