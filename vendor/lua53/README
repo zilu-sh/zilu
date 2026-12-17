@@ -1,0 +1,7 @@
+Lua 5.3.6 的头文件。
+
+来自 https://www.lua.org/ftp/lua-5.3.6.tar.gz —— 只取头文件：
+库不链接任何 Lua，`lua_*` 由宿主在加载时提供。
+
+这一档的桥是 src/bridge/lua53.cpp。5.3/5.4/5.5 的符号集基本一样
+（都有 lua_tonumberx 与 lua_getallocf），但头文件不同，仍要各编一遍。

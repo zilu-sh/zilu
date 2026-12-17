@@ -13,7 +13,7 @@
  * 这份桥源码**只写一遍**，按不同的 lua.h 编几遍：
  *
  *   - 编 Lua 5.1 头文件 → zilu.so 给 Lua 5.1 用
- *   - 编 Lua 5.4 头文件 → zilu.so 给 Lua 5.4 用
+ *   - 编 Lua 5.3 / 5.4 / 5.5 头文件 → 给对应版本用
  *   - 编 Luau 头文件   → 给 Luau 用
  *
  * 桥对外的名字（zilu_lua_*）在几个版本里都一样，Zig 侧只认这些名字。
@@ -31,8 +31,12 @@ extern "C" {
 }
 #endif
 
-// 5.4 把 lua_tonumber 变成了宏，5.1 与 Luau 的取数方式不一样
-#if defined(ZILU_LUA54) || defined(ZILU_LUAU)
+// 5.3 以后 lua_tonumber 都是 lua_tonumberx 的宏；只有 5.1 还是老样子
+#if defined(ZILU_LUA53) || defined(ZILU_LUA54) || defined(ZILU_LUA55) || defined(ZILU_LUAU)
+#define ZILU_MODERN 1
+#endif
+
+#if defined(ZILU_MODERN)
 #define ZILU_TONUMBER(L, i) lua_tonumberx(L, i, NULL)
 #else
 #define ZILU_TONUMBER(L, i) lua_tonumber(L, i)
@@ -175,6 +179,14 @@ int zilu_lua_rawgeti(lua_State* L, int idx, int n)
 #endif
 }
 
+int zilu_lua_absindex(lua_State* L, int idx)
+{
+    // Lua 5.1 没有 lua_absindex —— 自己算
+    if (idx > 0 || idx <= LUA_REGISTRYINDEX)
+        return idx;
+    return lua_gettop(L) + idx + 1;
+}
+
 int zilu_lua_next(lua_State* L, int idx)
 {
     return lua_next(L, idx);
@@ -202,6 +214,15 @@ int zilu_lua_type(lua_State* L, int idx)
 
 // 类型常量：**不能硬编码**。Luau 的枚举里多了一个 LUA_TVECTOR，
 // 跟普通 Lua 的编号对不上 —— 常量必须由看到头文件的那一侧给出。
+int zilu_lua_isnoneornil(lua_State* L, int idx)
+{
+    // 5.4 对"不存在的下标"返回 LUA_TNONE（-1），5.1 与 Luau 返回 LUA_TNIL ——
+    // 直接比 LUA_TNIL 会漏掉 5.4 的那一档。先看栈顶。
+    if (idx > 0 && idx > lua_gettop(L))
+        return 1;
+    return lua_type(L, idx) == LUA_TNIL;
+}
+
 int zilu_lua_type_nil(void)
 {
     return LUA_TNIL;
@@ -256,7 +277,7 @@ double zilu_luaL_optnumber(lua_State* L, int idx, double def)
 
 lua_Alloc zilu_lua_getallocf(lua_State* L, void** ud)
 {
-#if defined(ZILU_LUAU) || defined(ZILU_LUA54)
+#if defined(ZILU_MODERN)
     return lua_getallocf(L, ud);
 #else
     // Lua 5.1 没有 lua_getallocf（5.2 才有）。引用它会让模块在 5.1 宿主里

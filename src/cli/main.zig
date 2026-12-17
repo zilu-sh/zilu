@@ -4,6 +4,10 @@ const std = @import("std");
 const zilu_io = @import("zilu_io");
 const zilu_json = @import("zilu_json");
 const zilu_os = @import("zilu_os");
+const zilu_http = @import("zilu_http");
+const zilu_compress = @import("zilu_compress");
+const zilu_process = @import("zilu_process");
+const zilu_path = @import("zilu_path");
 const zilu_encoding = @import("zilu_encoding");
 const zilu_crypto = @import("zilu_crypto");
 const zilu_yaml = @import("zilu_yaml");
@@ -33,6 +37,10 @@ pub const module_entries = [_]ModuleEntry{
     .{ .name = "yaml", .init = zilu_yaml.luaopen_zilu_yaml },
     .{ .name = "tsv", .init = zilu_tsv.luaopen_zilu_tsv },
     .{ .name = "csv", .init = zilu_csv.luaopen_zilu_csv },
+    .{ .name = "http", .init = zilu_http.luaopen_zilu_http },
+    .{ .name = "compress", .init = zilu_compress.luaopen_zilu_compress },
+    .{ .name = "process", .init = zilu_process.luaopen_zilu_process },
+    .{ .name = "path", .init = zilu_path.luaopen_zilu_path },
 };
 
 pub extern fn zilu_state_open(
@@ -173,9 +181,9 @@ fn usage(out: *Out) !void {
         \\  zilu pm search <term>                  Search the registry
         \\  zilu version                           Print the version
         \\
-        \\The library is the product: require("zilu") works in any Lua 5.1 / 5.4
-        \\and in Luau. This command line is a convenience host that embeds Luau
-        \\and preloads the library.
+        \\The library is the product: require("zilu.csv") works in any Lua
+        \\5.1 / 5.3 / 5.4 / 5.5 and in Luau. This command line is a convenience
+        \\host that embeds Luau and preloads the library.
         \\
         \\The default sandbox has no system capabilities: no os, no debug, no
         \\zilu module. --non-sandbox unlocks them.

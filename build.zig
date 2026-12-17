@@ -80,13 +80,20 @@ const modules = [_]ModuleSpec{
     .{ .name = "crypto", .source = "src/modules/crypto.zig" },
     .{ .name = "encoding", .source = "src/modules/encoding.zig" },
     .{ .name = "os", .source = "src/modules/os.zig" },
+    .{ .name = "http", .source = "src/modules/http.zig" },
+    .{ .name = "compress", .source = "src/modules/compress.zig" },
+    .{ .name = "process", .source = "src/modules/process.zig" },
+    .{ .name = "path", .source = "src/modules/path.zig" },
 };
 
 /// 一份 Lua 库源码，按宿主编几遍。
 ///
-/// Lua 的 C API 在 5.1 / 5.4 / Luau 之间**符号集不同**（哪些是宏、哪些是函数），
-/// 链接方式也不同（Luau 是 C++ 名字修饰）。所以每个宿主一套动态库。
+/// Lua 的 C API 在 5.1 / 5.3 / 5.4 / 5.5 / Luau 之间**符号集不同**
+/// （哪些是宏、哪些是函数），链接方式也不同（Luau 是 C++ 名字修饰）。
+/// 所以每个宿主一套动态库。
 const Flavor = struct {
+    /// 名字：产物名、pm 的 --lua 旗标、清单里都用它
+    name: []const u8,
     /// 装到哪儿（相对于安装目录）
     install_dir: []const u8,
     /// 桥的源文件
@@ -98,9 +105,19 @@ const Flavor = struct {
 };
 
 const flavors = [_]Flavor{
-    .{ .install_dir = "lib/lua/5.1", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
-    .{ .install_dir = "lib/lua/5.4", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
-    .{ .install_dir = "lib/luau", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include", .is_luau = true },
+    .{ .name = "5.1", .install_dir = "lib/lua/5.1", .bridge = "src/bridge/lua51.cpp", .include = "vendor/lua" },
+    .{ .name = "5.3", .install_dir = "lib/lua/5.3", .bridge = "src/bridge/lua53.cpp", .include = "vendor/lua53" },
+    .{ .name = "5.4", .install_dir = "lib/lua/5.4", .bridge = "src/bridge/lua54.cpp", .include = "vendor/lua54" },
+    .{ .name = "5.5", .install_dir = "lib/lua/5.5", .bridge = "src/bridge/lua55.cpp", .include = "vendor/lua55" },
+    .{ .name = "luau", .install_dir = "lib/luau", .bridge = "src/bridge/luau.cpp", .include = "vendor/luau/VM/include", .is_luau = true },
+};
+
+/// Luau 那一版在 flavors 里的位置 —— 命令行内嵌的就是它。
+const luau_index = blk: {
+    for (flavors, 0..) |flavor, i| {
+        if (flavor.is_luau) break :blk i;
+    }
+    @compileError("flavors 里必须有 Luau 那一版");
 };
 
 /// 动态库的扩展名。
@@ -206,8 +223,7 @@ pub fn build(b: *std.Build) void {
 
     // 宿主直接链入库的代码：不用 dlopen，也不用导出 Luau 符号
     for (modules, 0..) |spec, mi| {
-        _ = spec;
-        cli_mod.addImport(module_name(mi), module_objects[mi][2]);
+        cli_mod.addImport(b.fmt("zilu_{s}", .{spec.name}), module_objects[mi][luau_index]);
     }
     cli_mod.addImport("lua_api", api_mod);
     cli_mod.addImport("lua_alloc", alloc_mod);
@@ -241,17 +257,3 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_tests.step);
 }
 
-/// 模块在宿主里的导入名。
-fn module_name(index: usize) []const u8 {
-    return switch (index) {
-        0 => "zilu_io",
-        1 => "zilu_json",
-        2 => "zilu_csv",
-        3 => "zilu_tsv",
-        4 => "zilu_yaml",
-        5 => "zilu_crypto",
-        6 => "zilu_encoding",
-        7 => "zilu_os",
-        else => unreachable,
-    };
-}

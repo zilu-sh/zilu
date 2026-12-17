@@ -36,6 +36,7 @@ pub const lua_Alloc = ?*const fn (?*anyopaque, ?*anyopaque, usize, usize) callco
 // 类型常量由桥给出：Luau 的枚举顺序跟普通 Lua 不一样（多了 LUA_TVECTOR），
 // 硬编码会在 Luau 里把表认成字符串。
 pub extern fn zilu_lua_type_nil() c_int;
+pub extern fn zilu_lua_isnoneornil(L: *lua_State, idx: c_int) c_int;
 pub extern fn zilu_lua_type_boolean() c_int;
 pub extern fn zilu_lua_type_number() c_int;
 pub extern fn zilu_lua_type_string() c_int;
@@ -76,6 +77,7 @@ pub extern fn zilu_lua_upvalueindex(n: c_int) c_int;
 pub extern fn zilu_lua_rawseti(L: *lua_State, idx: c_int, n: c_int) void;
 pub extern fn zilu_lua_rawgeti(L: *lua_State, idx: c_int, n: c_int) c_int;
 pub extern fn zilu_lua_next(L: *lua_State, idx: c_int) c_int;
+pub extern fn zilu_lua_absindex(L: *lua_State, idx: c_int) c_int;
 
 // ---------- 取值 ----------
 
@@ -118,7 +120,7 @@ pub fn checkString(L: *lua_State, idx: c_int) []const u8 {
 
 /// 取一个可选字符串参数。
 pub fn optString(L: *lua_State, idx: c_int, def: ?[]const u8) ?[]const u8 {
-    if (zilu_lua_type(L, idx) == zilu_lua_type_nil()) return def;
+    if (zilu_lua_isnoneornil(L, idx) != 0) return def;
     return checkString(L, idx);
 }
 
@@ -129,7 +131,7 @@ pub fn checkNumber(L: *lua_State, idx: c_int) f64 {
 
 /// 取一个可选数字参数。
 pub fn optNumber(L: *lua_State, idx: c_int, def: f64) f64 {
-    if (zilu_lua_type(L, idx) == zilu_lua_type_nil()) return def;
+    if (zilu_lua_isnoneornil(L, idx) != 0) return def;
     return zilu_luaL_checknumber(L, idx);
 }
 

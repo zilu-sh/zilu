@@ -1,0 +1,7 @@
+Lua 5.5.0 的头文件。
+
+来自 https://www.lua.org/ftp/lua-5.5.0.tar.gz —— 只取头文件：
+库不链接任何 Lua，`lua_*` 由宿主在加载时提供。
+
+这一档的桥是 src/bridge/lua55.cpp。5.5 是目前最新的 Lua ——
+`zilu run script.lua` 默认找的就是它（机器上没装就退到能跑的最高版本）。
