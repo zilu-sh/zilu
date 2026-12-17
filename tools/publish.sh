@@ -135,10 +135,13 @@ for entry in "${TARGETS[@]}"; do
 
         # 两份：xz 给 zilu pm（用户要的格式），gz 给 luarocks
         # （luarocks 只会解开 gz/bz2/zip，读不了 xz）
+        #
+        # COPYFILE_DISABLE=1：macOS 的 tar 默认会把扩展属性存成 ._xxx 的
+        # AppleDouble 条目（在 Linux/Windows 上解出来就是一堆垃圾文件）。
         key="zilu/$module/$VERSION-$os-$arch"
         mkdir -p "$(dirname "$STAGE/$key")"
-        (cd "$layout" && tar -cf - zilu | xz -9 -T0 >"$STAGE/$key.tar.xz")
-        (cd "$layout" && tar -cf - zilu | gzip -9 >"$STAGE/$key.tar.gz")
+        (cd "$layout" && COPYFILE_DISABLE=1 tar -cf - zilu | xz -9 -T0 >"$STAGE/$key.tar.xz")
+        (cd "$layout" && COPYFILE_DISABLE=1 tar -cf - zilu | gzip -9 >"$STAGE/$key.tar.gz")
         rm -rf "$layout"
     done
 
