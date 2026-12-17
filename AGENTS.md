@@ -73,8 +73,8 @@ Lua 版本的旗标统一是 `--lua51` / `--lua54` / `--lua55` / `--luau` / `--l
   所以每个 Lua 版本一份清单（清单文件名里带上版本）。
 - **luarocks 要 tar 包里只有一个顶层目录**，否则报 "Could not determine source directory"；
   或者在清单里写死 `source.dir`。
-- **模块名要跟文件名对上**：`zulu/csv.so` 找的是 `luaopen_zulu_csv`。
-  我们的模块导出的是 `luaopen_zilu_csv`，所以必须装到 `zulu/` 底下 ——
+- **模块名要跟文件名对上**：`zilu/csv.so` 找的是 `luaopen_zilu_csv`。
+  我们的模块导出的是 `luaopen_zilu_csv`，所以必须装到 `zilu/` 底下 ——
   装错目录就是 "symbol not found"。
 - **Windows 上没有 `environ` 这个符号**：CRT 里叫 `_environ`。
   `std.c.environ` 在 Windows 链接不过 —— 改用 C 的 `getenv`。

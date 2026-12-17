@@ -1,4 +1,4 @@
-//! 网络与解压 —— pm 与 zulu-rock 共用。
+//! 网络与解压 —— pm 与 zilu-rock 共用。
 
 const std = @import("std");
 

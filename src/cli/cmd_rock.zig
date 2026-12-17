@@ -1,8 +1,8 @@
-//! zulu rock —— luarocks 的 drop-in 替身。
+//! zilu rock —— luarocks 的 drop-in 替身。
 //!
 //! 与 luarocks 的区别：**不依赖 Lua**。
 //! luarocks 自己是用 Lua 写的，装它先得有 Lua、还得编译；
-//! zulu-rock 是原生二进制，内嵌的解释器只用来读 rockspec
+//! zilu-rock 是原生二进制，内嵌的解释器只用来读 rockspec
 //! （rockspec 就是一段 Lua 代码，只有真跑一遍才知道结果）。
 //!
 //! 业务逻辑（树、编译、安装、清单）都在 Zig 侧 —— 与 pm 共用同一套。
@@ -39,20 +39,20 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     if (std.mem.eql(u8, sub, "remove")) return remove(ctx, args[1..]);
     if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help")) return usage(ctx);
 
-    try ctx.out.eprint("zulu rock: 未知的子命令 '{s}'\n\n", .{sub});
+    try ctx.out.eprint("zilu rock: 未知的子命令 '{s}'\n\n", .{sub});
     try usage(ctx);
     return error.UnknownSubcommand;
 }
 
 fn usage(ctx: *main_mod.Ctx) !void {
     try ctx.out.print(
-        \\zulu rock —— luarocks 的替身
+        \\zilu rock —— luarocks 的替身
         \\
         \\Usage:
-        \\  zulu rock install <rockspec>    装一个包（读 rockspec，取源码，编译/复制，装进树）
-        \\  zulu rock list                  列树里的包
-        \\  zulu rock path                  打印该 eval 的环境变量
-        \\  zulu rock remove <包>...         卸包
+        \\  zilu rock install <rockspec>    装一个包（读 rockspec，取源码，编译/复制，装进树）
+        \\  zilu rock list                  列树里的包
+        \\  zilu rock path                  打印该 eval 的环境变量
+        \\  zilu rock remove <包>...         卸包
         \\
         \\旗标：
         \\  --tree <目录>        用哪棵树（默认 ~/.luarocks）
@@ -76,7 +76,7 @@ fn parseRockspec(ctx: *main_mod.Ctx, source: []const u8) !rockspec_mod.Rockspec 
     defer main_mod.zilu_state_close(state);
 
     if (main_mod.zilu_state_eval_rockspec(state, source.ptr, source.len, &out_buf, out_buf.len, &err_buf, err_buf.len) != 0) {
-        try ctx.out.eprint("zulu rock: rockspec 读不了：{s}\n", .{std.mem.sliceTo(&err_buf, 0)});
+        try ctx.out.eprint("zilu rock: rockspec 读不了：{s}\n", .{std.mem.sliceTo(&err_buf, 0)});
         return error.BadRockspec;
     }
 
@@ -165,13 +165,13 @@ fn parseOptions(ctx: *main_mod.Ctx, args: []const [:0]const u8) !Parsed {
     };
 }
 
-/// `zulu rock install <rockspec>`
+/// `zilu rock install <rockspec>`
 fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const parsed = try parseOptions(ctx, args);
     const opts = parsed.opts;
 
     if (parsed.rest.len == 0) {
-        try ctx.out.eprint("zulu rock install: 要给 rockspec\n", .{});
+        try ctx.out.eprint("zilu rock install: 要给 rockspec\n", .{});
         return error.MissingRockspec;
     }
 
@@ -188,7 +188,7 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
         source_text = bytes;
     } else {
         const bytes = std.Io.Dir.cwd().readFileAlloc(ctx.io, spec_path, ctx.gpa, .limited(4 * 1024 * 1024)) catch {
-            try ctx.out.eprint("zulu rock: 读不了 {s}\n", .{spec_path});
+            try ctx.out.eprint("zilu rock: 读不了 {s}\n", .{spec_path});
             return error.CannotReadRockspec;
         };
         owned = bytes;
@@ -199,11 +199,11 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     defer spec.deinit(ctx.gpa);
 
     if (spec.package.len == 0) {
-        try ctx.out.eprint("zulu rock: rockspec 里没有 package\n", .{});
+        try ctx.out.eprint("zilu rock: rockspec 里没有 package\n", .{});
         return error.BadRockspec;
     }
 
-    try ctx.out.print("zulu rock: 装 {s} {s}\n", .{ spec.package, spec.version });
+    try ctx.out.print("zilu rock: 装 {s} {s}\n", .{ spec.package, spec.version });
 
     // 树里的位置
     const lib_dir = try std.fs.path.join(ctx.arena, &.{ opts.tree, "lib", "lua", opts.lua_version });
@@ -211,7 +211,7 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 
     // ---- 源码：解开 ----
     // 源码树是相对的根 —— install.lib 与 modules 里的路径都相对于它。
-    const work = try std.fs.path.join(ctx.arena, &.{ ".zulu-rock-build", spec.package });
+    const work = try std.fs.path.join(ctx.arena, &.{ ".zilu-rock-build", spec.package });
     defer std.Io.Dir.cwd().deleteTree(ctx.io, work) catch {};
 
     var source_root: []const u8 = ".";
@@ -221,7 +221,7 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
         try net.extractTarGz(ctx, archive, work);
         source_root = work;
     } else if (spec.modules.len > 0) {
-        try ctx.out.eprint("zulu rock: {s} 没有 source.url，编不了\n", .{spec.package});
+        try ctx.out.eprint("zilu rock: {s} 没有 source.url，编不了\n", .{spec.package});
         return error.NoSource;
     }
 
@@ -278,12 +278,12 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
         .data = manifest.items,
     });
 
-    try ctx.out.print("zulu rock: 装好了 {s} {s}\n", .{ spec.package, spec.version });
+    try ctx.out.print("zilu rock: 装好了 {s} {s}\n", .{ spec.package, spec.version });
 }
 
 /// 模块名 → 文件名：点换成目录分隔符。
 ///
-/// "zilu.csv" → "zulu/csv.so"（跟 Lua 的 require 约定一样）
+/// "zilu.csv" → "zilu/csv.so"（跟 Lua 的 require 约定一样）
 fn moduleFileName(ctx: *main_mod.Ctx, name: []const u8) ![]const u8 {
     const ext = if (builtin.os.tag == .windows) ".dll" else ".so";
 
@@ -332,13 +332,13 @@ fn compileC(ctx: *main_mod.Ctx, source: []const u8, dest: []const u8, lua_versio
         .stdout_limit = .limited(1024 * 1024),
         .stderr_limit = .limited(1024 * 1024),
     }) catch |err| {
-        try ctx.out.eprint("zulu rock: 调不起编译器（{t}）\n", .{err});
+        try ctx.out.eprint("zilu rock: 调不起编译器（{t}）\n", .{err});
         return error.CannotCompile;
     };
 
     const term = result.term;
     if (term.exited != 0) {
-        try ctx.out.eprint("zulu rock: 编译失败\n{s}\n{s}\n", .{ result.stdout, result.stderr });
+        try ctx.out.eprint("zilu rock: 编译失败\n{s}\n{s}\n", .{ result.stdout, result.stderr });
         return error.CompileFailed;
     }
 }
@@ -384,7 +384,7 @@ fn findExecutable(ctx: *main_mod.Ctx, name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// 我们自己装的 Zig 工具链（`zulu zig install` 装的那份）。
+/// 我们自己装的 Zig 工具链（`zilu zig install` 装的那份）。
 fn findToolchainZig(ctx: *main_mod.Ctx) ?[]const u8 {
     var dir = std.Io.Dir.cwd().openDir(ctx.io, ctx.paths.toolchains, .{ .iterate = true }) catch return null;
     defer dir.close(ctx.io);
@@ -420,7 +420,7 @@ fn luaIncludeDir(ctx: *main_mod.Ctx, lua_version: []const u8) ![]const u8 {
     return "";
 }
 
-/// `zulu rock list`
+/// `zilu rock list`
 fn list(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const parsed = try parseOptions(ctx, args);
     const opts = parsed.opts;
@@ -449,7 +449,7 @@ fn list(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     }
 }
 
-/// `zulu rock path` —— 跟 `luarocks path` 一样，eval 一下就能用。
+/// `zilu rock path` —— 跟 `luarocks path` 一样，eval 一下就能用。
 fn path(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const parsed = try parseOptions(ctx, args);
     const opts = parsed.opts;
@@ -463,13 +463,13 @@ fn path(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     try ctx.out.print("export PATH='{s}:$PATH'\n", .{bin_dir});
 }
 
-/// `zulu rock remove <包>...`
+/// `zilu rock remove <包>...`
 fn remove(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const parsed = try parseOptions(ctx, args);
     const opts = parsed.opts;
 
     if (parsed.rest.len == 0) {
-        try ctx.out.eprint("zulu rock remove: 要给包名\n", .{});
+        try ctx.out.eprint("zilu rock remove: 要给包名\n", .{});
         return error.MissingPackage;
     }
 
@@ -478,9 +478,9 @@ fn remove(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     const rocks_dir = try std.fs.path.join(ctx.arena, &.{ opts.tree, "lib", "luarocks", rocks_root });
         const pkg_dir = try std.fs.path.join(ctx.arena, &.{ rocks_dir, name });
         std.Io.Dir.cwd().deleteTree(ctx.io, pkg_dir) catch {
-            try ctx.out.eprint("zulu rock: 卸不掉 {s}\n", .{name});
+            try ctx.out.eprint("zilu rock: 卸不掉 {s}\n", .{name});
             continue;
         };
-        try ctx.out.print("zulu rock: 卸掉了 {s}\n", .{name});
+        try ctx.out.print("zilu rock: 卸掉了 {s}\n", .{name});
     }
 }

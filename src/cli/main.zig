@@ -193,7 +193,7 @@ fn usage(out: *Out) !void {
         \\  zilu pm add <pkg>...                   Install a package (prebuilt binary)
         \\  zilu pm rm <pkg>...                    Remove a package
         \\  zilu pm search <term>                  Search the registry
-        \\  zulu rock install <rockspec>           Install a rock (luarocks-compatible)
+        \\  zilu rock install <rockspec>           Install a rock (luarocks-compatible)
         \\  zilu version                           Print the version
         \\
         \\The library is the product: require("zilu.csv") works in any Lua

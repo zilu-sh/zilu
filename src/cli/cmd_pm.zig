@@ -56,7 +56,7 @@ fn usage(ctx: *main_mod.Ctx) !void {
         \\  zilu pm path             打印该 eval 的搜索路径
         \\  zilu pm add --lua54 <包>  只装某个 Lua 版本的产物（默认 luau）
         \\  zilu pm add --all <包>     装该平台的全部产物
-        \\  zilu pm add --local <包>   装到当前项目（.x-cmd/zulu/）
+        \\  zilu pm add --local <包>   装到当前项目（.x-cmd/zilu/）
         \\
     , .{});
 }
@@ -239,7 +239,7 @@ fn list(ctx: *main_mod.Ctx) !void {
     try listPackages(ctx, ctx.paths.packages, "全局");
 }
 
-/// 列一个目录下的包（每个子目录一份 zulu.toml）。
+/// 列一个目录下的包（每个子目录一份 zilu.toml）。
 fn listPackages(ctx: *main_mod.Ctx, packages_dir: []const u8, scope: []const u8) !void {
 
     var dir = std.Io.Dir.cwd().openDir(ctx.io, packages_dir, .{ .iterate = true }) catch |err| switch (err) {
@@ -368,7 +368,7 @@ fn hostArch() []const u8 {
 /// 而版本本来是**宿主的属性**（谁 require 谁就要那份）。
 /// `--lua=5.4` 可以只装一个。
 ///
-/// `--local` 装到当前项目（`.x-cmd/zulu/modules/`），不装到全局。
+/// `--local` 装到当前项目（`.x-cmd/zilu/modules/`），不装到全局。
 fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     // 默认只装 Luau 那份 —— zilu 自己的宿主就是 Luau。
     // 要别的版本就 --lua54 这样点名；要全装就 --all。
@@ -411,20 +411,20 @@ fn install(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
     }
 }
 
-/// 项目级的东西都放在 `.x-cmd/zulu/` —— 跟这个生态放项目态的地方一致。
+/// 项目级的东西都放在 `.x-cmd/zilu/` —— 跟这个生态放项目态的地方一致。
 const Project = struct {
-    /// `.x-cmd/zulu`
+    /// `.x-cmd/zilu`
     root: []const u8,
-    /// `.x-cmd/zulu/modules` —— 模块树
+    /// `.x-cmd/zilu/modules` —— 模块树
     modules: []const u8,
-    /// `.x-cmd/zulu/packages` —— 每个包一份清单
+    /// `.x-cmd/zilu/packages` —— 每个包一份清单
     packages: []const u8,
-    /// `.x-cmd/zulu/zulu.toml` —— 项目清单（这个项目装了哪些包）
+    /// `.x-cmd/zilu/zilu.toml` —— 项目清单（这个项目装了哪些包）
     manifest: []const u8,
 };
 
 fn projectPaths(ctx: *main_mod.Ctx) !Project {
-    // 默认 `.x-cmd/zulu/` —— 跟这个生态放项目态的地方一致。
+    // 默认 `.x-cmd/zilu/` —— 跟这个生态放项目态的地方一致。
     // ZILU_PROJECT_DIR 可以改（monorepo、测试都用得上）。
     const root = try paths_mod.Paths.projectRoot(ctx.arena, ctx.environ);
     return .{
@@ -539,7 +539,7 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8,
         return error.NoArtifactForPlatform;
     }
 
-    // 全局装到 ~/.zilu/，项目装到 .x-cmd/zulu/ —— 两套各管各的
+    // 全局装到 ~/.zilu/，项目装到 .x-cmd/zilu/ —— 两套各管各的
     const project = try projectPaths(ctx);
     const tree = if (local) project.modules else ctx.paths.root;
     const packages_dir = if (local) project.packages else ctx.paths.packages;
@@ -653,11 +653,11 @@ fn removeInstalled(ctx: *main_mod.Ctx, package_dir: []const u8) !void {
 /// 用户的 package.cpath 指到那儿就能 require；
 /// Luau 那一版装到 ~/.zilu/luau/zilu/。
 fn destPath(ctx: *main_mod.Ctx, tree: []const u8, module_name: []const u8, file: Artifact) ![]const u8 {
-    // 跟构建产物一个形状：lib/lua/<版本>/zulu/ 与 lib/luau/zulu/
+    // 跟构建产物一个形状：lib/lua/<版本>/zilu/ 与 lib/luau/zilu/
     const base = if (std.mem.eql(u8, file.flavor, "luau"))
-        try std.fs.path.join(ctx.arena, &.{ tree, "lib", "luau", "zulu" })
+        try std.fs.path.join(ctx.arena, &.{ tree, "lib", "luau", "zilu" })
     else
-        try std.fs.path.join(ctx.arena, &.{ tree, "lib", "lua", file.flavor, "zulu" });
+        try std.fs.path.join(ctx.arena, &.{ tree, "lib", "lua", file.flavor, "zilu" });
 
     // 装完的文件叫 <模块名>.<ext> —— Lua 的 require 找的就是 zilu/csv.so
     const file_name = try std.fmt.allocPrint(ctx.arena, "{s}.{s}", .{ module_name, file.ext });
@@ -714,4 +714,4 @@ fn extractMember(ctx: *main_mod.Ctx, archive: []const u8, member: []const u8) ![
 }
 
 // ---------- HTTP ----------
-// 取内容用共用的 net.fetch —— pm 与 zulu-rock 走同一条路。
+// 取内容用共用的 net.fetch —— pm 与 zilu-rock 走同一条路。
