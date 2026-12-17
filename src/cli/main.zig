@@ -19,7 +19,7 @@ const cmd_run = @import("cmd_run.zig");
 const cmd_zig = @import("cmd_zig.zig");
 const cmd_pm = @import("cmd_pm.zig");
 
-pub const version = "0.2.0";
+pub const version = "0.2.1";
 
 /// 宿主侧的桥（src/cli/luau_shim.cpp）。
 pub const ModuleEntry = extern struct {

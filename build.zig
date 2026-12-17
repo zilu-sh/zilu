@@ -135,16 +135,27 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    // 发布版剥掉调试信息。
+    //
+    // 不剥的话 Linux 的 .so 会大十倍（带 DWARF 的 http.so 是 10 MB，
+    // 剥完 1 MB 上下）—— 产物是给人下载的，不是给人反编译的。
+    const strip = switch (optimize) {
+        .Debug, .ReleaseSafe => false,
+        .ReleaseFast, .ReleaseSmall => true,
+    };
+
     // Lua API 与分配器是共用的，跟宿主无关
     const api_mod = b.createModule(.{
         .root_source_file = b.path("src/lua_api.zig"),
         .target = target,
         .optimize = optimize,
+        .strip = strip,
     });
     const alloc_mod = b.createModule(.{
         .root_source_file = b.path("src/lua_alloc.zig"),
         .target = target,
         .optimize = optimize,
+        .strip = strip,
     });
     alloc_mod.addImport("lua_api", api_mod);
 
@@ -157,6 +168,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .strip = strip,
         });
         m.addIncludePath(b.path(flavor.include));
         m.addCSourceFiles(.{
@@ -177,6 +189,7 @@ pub fn build(b: *std.Build) void {
                 .target = target,
                 .optimize = optimize,
                 .link_libc = true,
+                .strip = strip,
             });
             mod.addImport("lua_api", api_mod);
             mod.addImport("lua_alloc", alloc_mod);
@@ -206,6 +219,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
         .link_libcpp = true,
+        .strip = strip,
     });
 
     cli_mod.addIncludePath(b.path("src/cli"));

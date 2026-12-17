@@ -2,62 +2,62 @@
   "packages": [
     {
       "name": "zilu-io",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "文件 —— 读、写、句柄、看目录"
     },
     {
       "name": "zilu-json",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "JSON 的编码与解码"
     },
     {
       "name": "zilu-csv",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "CSV 的读与写 —— 引号、逗号、换行都按 RFC 4180 处理"
     },
     {
       "name": "zilu-tsv",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "制表符分隔的值 —— 一行一个单元"
     },
     {
       "name": "zilu-yaml",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "YAML 的一个子集 —— 块映射、块序列、标量、流式集合"
     },
     {
       "name": "zilu-crypto",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "哈希、HMAC、Ed25519 签名、系统随机数"
     },
     {
       "name": "zilu-encoding",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "base64、十六进制、URL 编码"
     },
     {
       "name": "zilu-os",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "跑命令、读环境变量、看目录、改文件"
     },
     {
       "name": "zilu-http",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "HTTP 客户端 —— GET/POST、重定向、超时"
     },
     {
       "name": "zilu-compress",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "gzip、zlib、deflate —— 压与解"
     },
     {
       "name": "zilu-process",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "起子进程 —— 分开收 stdout 与 stderr，拿退出码"
     },
     {
       "name": "zilu-path",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "路径 —— join、dirname、basename、extension"
     }
   ]

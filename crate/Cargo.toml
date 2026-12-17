@@ -1,6 +1,6 @@
 [package]
 name = "zilu"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "zilu - a Lua library written in Zig: filesystem and JSON for plain Lua 5.1/5.4 and Luau. Name reservation for the Zig project at github.com/zilu-sh/zilu."
 repository = "https://github.com/zilu-sh/zilu"
