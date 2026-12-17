@@ -190,3 +190,226 @@ int zilu_state_run(zilu_state* s, const char* source, size_t len, const char* ch
 
     return 0;
 }
+
+/* ---------- rockspec ---------- */
+
+/* rockspec 就是一段 Lua 代码 —— 求值它，把关心的字段取出来。
+ *
+ * 为什么在这儿做（而不是在 Zig 侧写个解析器）：
+ * rockspec 里可以写任意 Lua 表达式（版本拼接、条件分支……），
+ * 只有真的跑一遍 Lua 才知道结果。我们内嵌了 Luau，不多要任何依赖。
+ *
+ * 输出的行格式："键\t值"。 */
+
+typedef struct
+{
+    char* buf;
+    size_t cap;
+    size_t len;
+} out_buf;
+
+static void out_add(out_buf* o, const char* key, const char* value)
+{
+    if (!value)
+        return;
+
+    size_t klen = strlen(key);
+    size_t vlen = strlen(value);
+
+    if (o->len + klen + vlen + 2 >= o->cap)
+        return;
+
+    memcpy(o->buf + o->len, key, klen);
+    o->len += klen;
+    o->buf[o->len++] = '\t';
+    memcpy(o->buf + o->len, value, vlen);
+    o->len += vlen;
+    o->buf[o->len++] = '\n';
+    o->buf[o->len] = '\0';
+}
+
+/* 取表里的字符串字段；不是字符串就当没有。
+ *
+ * 返回的是一份拷贝 —— 栈上的东西弹掉就没了。 */
+static char* field_string(lua_State* L, int table_index, const char* key)
+{
+    lua_getfield(L, table_index, key);
+
+    char* copy = NULL;
+    if (lua_type(L, -1) == LUA_TSTRING)
+    {
+        const char* v = lua_tostring(L, -1);
+        copy = strdup(v ? v : "");
+    }
+    else if (lua_type(L, -1) == LUA_TNUMBER)
+    {
+        const char* v = lua_tostring(L, -1);   /* 数字转字符串 */
+        copy = strdup(v ? v : "");
+    }
+
+    lua_pop(L, 1);
+    return copy;
+}
+
+/* 遍历一张表，把每个 "键=值" 取出来。 */
+static void emit_table(lua_State* L, int table_index, const char* prefix, out_buf* o)
+{
+    /* 表的下标要**先固定下来** —— 下面压了 nil，相对下标就变了。 */
+    int abs = lua_absindex(L, table_index);
+
+    lua_pushnil(L);
+    while (lua_next(L, abs) != 0)
+    {
+        /* 栈：key, value */
+        if (lua_isstring(L, -1) && lua_isstring(L, -2))
+        {
+            const char* key = lua_tostring(L, -2);
+            const char* value = lua_tostring(L, -1);
+
+            char name[512];
+            snprintf(name, sizeof(name), "%s%s", prefix, key);
+            out_add(o, name, value);
+        }
+        lua_pop(L, 1);
+    }
+}
+
+int zilu_state_eval_rockspec(zilu_state* s, const char* source, size_t len, char* out, size_t outcap, char* err, size_t errcap)
+{
+    out[0] = '\0';
+
+    lua_State* L = s->L;
+
+    lua_CompileOptions opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.optimizationLevel = 1;
+    opts.debugLevel = 0;
+
+    size_t bytecode_size = 0;
+    char* bytecode = luau_compile(source, len, &opts, &bytecode_size);
+    if (!bytecode)
+    {
+        snprintf(err, errcap, "rockspec: 编译不过");
+        return -1;
+    }
+
+    int status = luau_load(L, "=rockspec", bytecode, bytecode_size, 0);
+    free(bytecode);
+
+    if (status != 0)
+    {
+        size_t elen = 0;
+        const char* msg = lua_tolstring(L, -1, &elen);
+        if (msg)
+        {
+            if (elen >= errcap)
+                elen = errcap - 1;
+            memcpy(err, msg, elen);
+            err[elen] = '\0';
+        }
+        lua_pop(L, 1);
+        return -1;
+    }
+
+    status = lua_pcall(L, 0, 1, 0);
+    if (status != 0)
+    {
+        size_t elen = 0;
+        const char* msg = lua_tolstring(L, -1, &elen);
+        if (msg)
+        {
+            if (elen >= errcap)
+                elen = errcap - 1;
+            memcpy(err, msg, elen);
+            err[elen] = '\0';
+        }
+        lua_pop(L, 1);
+        return -1;
+    }
+
+    /* rockspec 通常是**给全局赋值**（package = "..." 那种），不返回表。
+     * 返回表的就用返回值；没返回表的读全局。 */
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        lua_pushvalue(L, LUA_GLOBALSINDEX);
+    }
+
+    out_buf o = { out, outcap, 0 };
+
+    char* package_name = field_string(L, -1, "package");
+    if (package_name)
+    {
+        out_add(&o, "package", package_name);
+        free(package_name);
+    }
+
+    char* version = field_string(L, -1, "version");
+    if (version)
+    {
+        out_add(&o, "version", version);
+        free(version);
+    }
+
+    /* source.url */
+    lua_getfield(L, -1, "source");
+    if (lua_istable(L, -1))
+    {
+        char* url = field_string(L, -1, "url");
+        if (url)
+        {
+            out_add(&o, "source.url", url);
+            free(url);
+        }
+    }
+    lua_pop(L, 1);
+
+    /* build.type / build.modules / build.install.lib */
+    lua_getfield(L, -1, "build");
+    if (lua_istable(L, -1))
+    {
+        char* type = field_string(L, -1, "type");
+        if (type)
+        {
+            out_add(&o, "build.type", type);
+            free(type);
+        }
+
+        lua_getfield(L, -1, "modules");
+        if (lua_istable(L, -1))
+            emit_table(L, -1, "build.modules.", &o);
+        lua_pop(L, 1);
+
+        lua_getfield(L, -1, "install");
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "lib");
+            if (lua_istable(L, -1))
+                emit_table(L, -1, "build.install.lib.", &o);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    /* dependencies —— 数组，逐个取 */
+    lua_getfield(L, -1, "dependencies");
+    if (lua_istable(L, -1))
+    {
+        int abs = lua_absindex(L, -1);
+        lua_pushnil(L);
+        while (lua_next(L, abs) != 0)
+        {
+            if (lua_isstring(L, -1))
+            {
+                const char* dep = lua_tostring(L, -1);
+                out_add(&o, "dependency", dep);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_pop(L, 1);   /* 那张表 */
+    return 0;
+}

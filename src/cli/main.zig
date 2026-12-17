@@ -18,6 +18,7 @@ pub const paths_mod = @import("paths.zig");
 const cmd_run = @import("cmd_run.zig");
 const cmd_zig = @import("cmd_zig.zig");
 const cmd_pm = @import("cmd_pm.zig");
+const cmd_rock = @import("cmd_rock.zig");
 
 pub const version = "0.2.1";
 
@@ -49,6 +50,15 @@ pub extern fn zilu_state_open(
     module_count: usize,
 ) ?*anyopaque;
 pub extern fn zilu_state_close(state: *anyopaque) void;
+pub extern fn zilu_state_eval_rockspec(
+    state: *anyopaque,
+    source: [*c]const u8,
+    len: usize,
+    out: [*c]u8,
+    outcap: usize,
+    err: [*c]u8,
+    errcap: usize,
+) c_int;
 pub extern fn zilu_state_run(
     state: *anyopaque,
     source: [*c]const u8,
@@ -149,6 +159,10 @@ fn dispatch(ctx: *Ctx, full: []const [:0]const u8) !void {
     if (std.mem.eql(u8, cmd, "zig")) {
         return cmd_zig.run(ctx, args);
     }
+    if (std.mem.eql(u8, cmd, "rock")) {
+        // luarocks 的替身 —— 对齐 luarocks 的命令与目录
+        return cmd_rock.run(ctx, args);
+    }
     if (std.mem.eql(u8, cmd, "pm")) {
         // pm 的子命令在 pm 自己的命名空间里：zilu pm ls / add / rm / search
         return cmd_pm.run(ctx, args);
@@ -179,6 +193,7 @@ fn usage(out: *Out) !void {
         \\  zilu pm add <pkg>...                   Install a package (prebuilt binary)
         \\  zilu pm rm <pkg>...                    Remove a package
         \\  zilu pm search <term>                  Search the registry
+        \\  zulu rock install <rockspec>           Install a rock (luarocks-compatible)
         \\  zilu version                           Print the version
         \\
         \\The library is the product: require("zilu.csv") works in any Lua

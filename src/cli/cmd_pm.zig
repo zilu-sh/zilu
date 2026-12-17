@@ -14,6 +14,7 @@ const builtin = @import("builtin");
 const main_mod = @import("main.zig");
 const paths_mod = @import("paths.zig");
 const luaflag = @import("luaflag.zig");
+const net = @import("net.zig");
 
 /// 默认从 zilu.ljh.sh 取。ZILU_INDEX_URL 可以指到别处 —— 自建镜像、测试都用得上。
 fn indexUrl(ctx: *main_mod.Ctx) []const u8 {
@@ -115,7 +116,7 @@ const Module = struct {
 };
 
 fn fetchIndex(ctx: *main_mod.Ctx) ![]Module {
-    const body = try fetch(ctx, indexUrl(ctx));
+    const body = try net.fetch(ctx, indexUrl(ctx));
     defer ctx.gpa.free(body);
 
     var parsed = try std.json.parseFromSlice(std.json.Value, ctx.arena, body, .{});
@@ -565,7 +566,7 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8,
         const archive = archives.get(file.path) orelse blk: {
             const url = try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ downloadBase(ctx), file.path });
             try ctx.out.print("zilu: 下载 {s}\n", .{file.path});
-            const bytes = try fetch(ctx, url);
+            const bytes = try net.fetch(ctx, url);
             try archives.put(file.path, bytes);
             break :blk bytes;
         };
@@ -713,24 +714,4 @@ fn extractMember(ctx: *main_mod.Ctx, archive: []const u8, member: []const u8) ![
 }
 
 // ---------- HTTP ----------
-
-fn fetch(ctx: *main_mod.Ctx, url: []const u8) ![]u8 {
-    var client: std.http.Client = .{ .allocator = ctx.gpa, .io = ctx.io };
-    defer client.deinit();
-
-    var body: std.Io.Writer.Allocating = .init(ctx.gpa);
-    defer body.deinit();
-
-    const res = try client.fetch(.{
-        .location = .{ .url = url },
-        .method = .GET,
-        .response_writer = &body.writer,
-    });
-
-    if (res.status != .ok) {
-        try ctx.out.eprint("zilu: {s} 返回 {d}\n", .{ url, @intFromEnum(res.status) });
-        return error.HttpStatus;
-    }
-
-    return body.toOwnedSlice();
-}
+// 取内容用共用的 net.fetch —— pm 与 zulu-rock 走同一条路。

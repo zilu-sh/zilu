@@ -35,6 +35,15 @@ void zilu_state_close(zilu_state* state);
 /* 编译并执行一段 Luau 源码。返回 0 表示成功；失败时把错误信息写进 err。 */
 int zilu_state_run(zilu_state* state, const char* source, size_t len, const char* chunkname, char* err, size_t errcap);
 
+/* 求值一个 rockspec（它就是一段 Lua 代码），把关心的字段取出来。
+ *
+ * 输出是每行 "键\t值"，键名固定：
+ *   package / version / source.url / build.type / build.modules.<名字>
+ *   build.install.lib.<名字> / dependency
+ *
+ * 返回 0 表示成功；失败时把错误信息写进 err。 */
+int zilu_state_eval_rockspec(zilu_state* state, const char* source, size_t len, char* out, size_t outcap, char* err, size_t errcap);
+
 #ifdef __cplusplus
 }
 #endif
