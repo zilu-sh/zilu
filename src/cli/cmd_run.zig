@@ -194,7 +194,8 @@ fn searchPaths(ctx: *main_mod.Ctx, flavor: []const u8) !SearchPaths {
     const Tree = struct { root: []const u8 };
 
     // ---- pm 的项目树（当前目录）----
-    const pm_project = Tree{ .root = ".zilu/modules" };
+    const project_root = try main_mod.paths_mod.Paths.projectRoot(ctx.arena, ctx.environ);
+    const pm_project = Tree{ .root = try std.fs.path.join(ctx.arena, &.{ project_root, "modules" }) };
     // ---- pm 的全局树 ----
     const pm_global = Tree{ .root = ctx.paths.root };
     // ---- luarocks 的项目树（当前目录）----

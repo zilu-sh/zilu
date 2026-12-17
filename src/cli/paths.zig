@@ -33,6 +33,15 @@ pub const Paths = struct {
         return std.mem.trim(u8, bytes, " \t\r\n");
     }
 
+    /// 项目级的东西放在哪儿。
+    ///
+    /// 默认 `.x-cmd/zulu/` —— 跟这个生态放项目态的地方一致。
+    /// ZILU_PROJECT_DIR 可以改（monorepo、测试都用得上）。
+    pub fn projectRoot(arena: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
+        if (environ.get("ZILU_PROJECT_DIR")) |dir| return dir;
+        return std.fs.path.join(arena, &.{ ".x-cmd", "zulu" });
+    }
+
     pub fn setActiveZigVersion(self: Paths, arena: std.mem.Allocator, io: std.Io, version: []const u8) !void {
         const path = try std.fs.path.join(arena, &.{ self.root, "zig-version" });
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = version });

@@ -14,7 +14,7 @@ const zilu_yaml = @import("zilu_yaml");
 const zilu_tsv = @import("zilu_tsv");
 const zilu_csv = @import("zilu_csv");
 
-const paths_mod = @import("paths.zig");
+pub const paths_mod = @import("paths.zig");
 const cmd_run = @import("cmd_run.zig");
 const cmd_zig = @import("cmd_zig.zig");
 const cmd_pm = @import("cmd_pm.zig");
