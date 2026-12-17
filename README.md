@@ -2,7 +2,7 @@
 
 > 用 Zig 写的 Lua 库 —— 能力来自 Zig 标准库。
 
-zilu 是一族 **Lua 模块**，用 Zig 实现：宿主是普通 Lua（5.1 / 5.4）或 Luau，
+zilu 是一族 **Lua 模块**，用 Zig 实现：宿主是普通 Lua（5.1 / 5.3 / 5.4 / 5.5）或 Luau，
 `require("zilu.csv")` 就能用。底层是 Zig 标准库，不拖任何外部 C 库。
 
 ```lua
@@ -34,7 +34,7 @@ zilu zig install 0.17.1    下载 Zig 工具链
 | 场景 | 用哪份 |
 |---|---|
 | `zilu run script.luau` | 内嵌的 Luau |
-| `zilu run script.lua` | 系统里最新版的普通 Lua（`--lua55` 找不到就退到 5.4） |
+| `zilu run script.lua` | 系统里最新版的普通 Lua（装了几版就用几版，库跟着解释器走） |
 | `zilu run --lua54 script.lua` | 明确指定 5.4 |
 | `zilu run --luajit script.lua` | LuaJIT（它是 5.1 的 API，库用 5.1 那份） |
 
@@ -49,7 +49,7 @@ zilu zig install 0.17.1    下载 Zig 工具链
 ```bash
 zilu pm add zilu-csv              # 默认：只装 luau 那份
 zilu pm add --lua54 zilu-csv      # 只装 5.4 那份
-zilu pm add --all zilu-csv        # 该平台的全部（5.1 / 5.4 / luau）
+zilu pm add --all zilu-csv        # 该平台的全部（5.1 / 5.3 / 5.4 / 5.5 / luau）
 zilu pm ls                        # 看每个包装了哪些 flavor
 ```
 
@@ -72,6 +72,37 @@ zilu pm ls                        # 看每个包装了哪些 flavor
 | `zilu.crypto` | SHA256/512、MD5、Blake3、HMAC-SHA256、Ed25519 签名、系统随机数 |
 | `zilu.encoding` | base64、十六进制、URL 编码 |
 | `zilu.os` | 跑命令、读环境变量、看目录、建目录、改名、stat |
+| `zilu.http` | HTTP 客户端：GET/POST、重定向、超时 |
+| `zilu.compress` | gzip、zlib、deflate —— 压与解 |
+| `zilu.process` | 起子进程：分开收 stdout 与 stderr，拿退出码 |
+| `zilu.path` | 路径：join、dirname、basename、extension |
+
+---
+
+## 产物怎么发
+
+预编译的二进制挂在 **`zilu.ljh.sh`**（Cloudflare R2 + Worker）：
+
+```
+GET /index.json                                  索引：有哪些模块、哪些平台的产物
+GET /zilu/<模块>/<版本>-<系统>-<架构>.tar.xz      产物
+GET /zilu/cli/<版本>-<系统>-<架构>.xz             命令行
+GET /rockspec/<包名>-<版本>-<平台>-<lua版本>.rockspec  luarocks 的清单
+```
+
+一个包里装着这个模块的**所有** Lua 版本（`zilu/lua/5.4/csv.so` 这样），
+装的人只取自己那份。压缩用 xz —— 解压是 Zig 自带的 `std.compress.xz`，
+用户机器上不必装 xz。
+
+**luarocks 也能装。** 每个库都有 luarocks 的清单，`build.type = "none"` +
+`install.lib` 让 luarocks 把预编译的模块直接放进 C 库目录，不重新编译：
+
+```bash
+luarocks install https://zilu.ljh.sh/rockspec/zilu-csv-0.2.0-1.macosx-aarch64.lua54.rockspec
+```
+
+清单指向的是 `.tar.gz` —— **luarocks 读不了 xz**（它只会 gz / bz2 / zip），
+所以同一份内容另存一份 gzip 的。
 
 ---
 
@@ -92,7 +123,9 @@ Zig 侧只认 `zilu_lua_*` 这一组名字。
 
 ```
 lib/lua/5.1/zilu/csv.so
+lib/lua/5.3/zilu/csv.so
 lib/lua/5.4/zilu/csv.so
+lib/lua/5.5/zilu/csv.so
 lib/luau/zilu/csv.dylib
 ```
 
@@ -122,10 +155,14 @@ src/
   bridge/             薄桥：lua_bridge.inc + 每个 flavor 一个 TU
   modules/            每个模块一个文件，导出 luaopen_zilu_<名字>
   cli/                命令行：pm（install/list/search/remove）+ 宿主（内嵌 Luau）
-vendor/lua/          Lua 5.1 头文件（编译基线）
-vendor/lua54/        Lua 5.4 头文件
-vendor/luau/         内嵌的 Luau 源码
-tests/                功能测试（三种宿主跑同一份）
+tools/publish.sh      交叉编译 → 打包 → 传 R2 → 生成索引与 luarocks 清单
+worker/               分发 Worker（R2 → zilu.ljh.sh）
+vendor/lua/           Lua 5.1 头文件（编译基线）
+vendor/lua53/         Lua 5.3 头文件
+vendor/lua54/         Lua 5.4 头文件
+vendor/lua55/         Lua 5.5 头文件
+vendor/luau/          内嵌的 Luau 源码
+tests/                功能测试（每种宿主跑同一份）
 ```
 
 ---
@@ -136,10 +173,17 @@ tests/                功能测试（三种宿主跑同一份）
 zig build -Doptimize=ReleaseFast
 zig build test
 
-LUA51=/path/to/lua5.1 LUA54=/path/to/lua5.4 bash tests/run.sh
+LUA51=... LUA53=... LUA54=... LUA55=... bash tests/run.sh
 ```
 
 需要 Zig 0.17+（用的是 0.17 的 `std.Io` 接口）。
+
+发版（交叉编译 6 个平台 → xz → R2 → 索引与清单）：
+
+```bash
+ALL=1 bash tools/publish.sh          # 全平台
+STAGE_ONLY=1 bash tools/publish.sh   # 只在本地攒产物，不上传
+```
 
 ---
 
