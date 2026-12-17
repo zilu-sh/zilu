@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const main_mod = @import("main.zig");
 const luaflag = @import("luaflag.zig");
 
@@ -82,7 +83,7 @@ pub fn run(ctx: *main_mod.Ctx, args: []const [:0]const u8) !void {
 /// `.luau` → Luau（内嵌的宿主）；`.lua` → 最新版的普通 Lua。
 fn defaultFlavor(path: []const u8) []const u8 {
     if (std.mem.endsWith(u8, path, ".luau")) return "luau";
-    if (std.mem.endsWith(u8, path, ".lua")) return "5.5";
+    if (std.mem.endsWith(u8, path, ".lua")) return "latest";
     return "luau";
 }
 
@@ -101,11 +102,13 @@ fn launch(
 ) !void {
     const found = try findInterpreter(ctx, flavor);
 
-    // 沙箱：io / os / dofile / loadfile / load / require / package / debug 都拿掉
-    const preamble =
-        \\io=nil os=nil dofile=nil loadfile=nil load=nil require=nil
-        \\package=nil debug=nil collectgarbage=nil
-    ;
+    // 沙箱：io / os / dofile / loadfile / load / require / package / debug 都拿掉。
+    // 非沙箱时什么都不抹 —— require 要留着才能加载 zilu 的库。
+    const preamble = if (sandboxed)
+        "io=nil os=nil dofile=nil loadfile=nil load=nil require=nil " ++
+            "package=nil debug=nil collectgarbage=nil"
+    else
+        "";
 
     var environ = std.process.Environ.Map.init(ctx.gpa);
     defer environ.deinit();
@@ -120,10 +123,11 @@ fn launch(
     // zilu 的库按 Lua 版本分目录放 —— 用哪个解释器，就指哪个目录
     const lib_dir = try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "lib", "lua", found.lib_flavor });
 
+    const ext = if (builtin.os.tag == .windows) ".dll" else ".so";
     const cpath = if (sandboxed)
         "" // 沙箱里连系统的 C 模块都找不到
     else
-        try std.fmt.allocPrint(ctx.arena, "{s}/?.so;{s}/?/init.so", .{ lib_dir, lib_dir });
+        try std.fmt.allocPrint(ctx.arena, "{s}/?{s};{s}/?/init{s}", .{ lib_dir, ext, lib_dir, ext });
 
     environ.put("LUA_CPATH", cpath) catch {};
     environ.put("LUA_PATH", "./?.lua;./?/init.lua;;") catch {};
@@ -154,48 +158,54 @@ const Interpreter = struct {
     lib_flavor: []const u8,
 };
 
+/// 我们有库的几个 Lua 版本。
+const supported_flavors = [_][]const u8{ "5.1", "5.3", "5.4", "5.5" };
+
+/// 候选解释器，按"新的优先"排。
+///
+/// 名字只是线索 —— 真正说了算的是解释器自己报的版本：
+/// PATH 里的 `lua` 可能是任何一版，认名字会挑错库。
+const candidate_bins = [_][]const u8{
+    "lua5.5", "lua55",
+    "lua5.4", "lua54",
+    "lua5.3", "lua53",
+    "lua5.1", "lua51",
+    "luajit",
+    "lua",
+};
+
 /// 找机器上的解释器。
 ///
-/// 候选按"新的优先"排；`--lua55` 找不到 5.5 就退到能跑的最高版本 ——
-/// "最新版"是意图，不是硬要求某个版本号。
+/// `flavor` 是点名的那一版（"5.1" / "5.3" / "5.4" / "5.5" / "luajit"），
+/// 或者 "latest" —— "最新版"是意图，不是硬要求某个版本号，
+/// 机器上有什么就用什么，库跟着解释器走。
 fn findInterpreter(ctx: *main_mod.Ctx, flavor: []const u8) !Interpreter {
-    const Candidate = struct { bin: []const u8, lib: []const u8 };
+    var best: ?Interpreter = null;
+    var best_rank: i32 = -1;
 
-    var candidates: [8]Candidate = undefined;
-    var count: usize = 0;
+    for (candidate_bins) |bin| {
+        const path = (try findExecutable(ctx, bin)) orelse continue;
 
-    if (std.mem.eql(u8, flavor, "luajit")) {
-        candidates[count] = .{ .bin = "luajit", .lib = "5.1" };
-        count += 1;
-    } else if (std.mem.eql(u8, flavor, "5.1")) {
-        candidates[count] = .{ .bin = "lua5.1", .lib = "5.1" };
-        candidates[count + 1] = .{ .bin = "lua51", .lib = "5.1" };
-        candidates[count + 2] = .{ .bin = "lua", .lib = "5.1" };
-        count += 3;
-    } else if (std.mem.eql(u8, flavor, "5.3")) {
-        candidates[count] = .{ .bin = "lua5.3", .lib = "5.3" };
-        candidates[count + 1] = .{ .bin = "lua53", .lib = "5.3" };
-        count += 2;
-    } else if (std.mem.eql(u8, flavor, "5.4")) {
-        candidates[count] = .{ .bin = "lua5.4", .lib = "5.4" };
-        candidates[count + 1] = .{ .bin = "lua54", .lib = "5.4" };
-        candidates[count + 2] = .{ .bin = "lua", .lib = "5.4" };
-        count += 3;
-    } else if (std.mem.eql(u8, flavor, "5.5")) {
-        // 5.5 还没普及 —— 退到能跑的最高版本
-        candidates[count] = .{ .bin = "lua5.5", .lib = "5.5" };
-        candidates[count + 1] = .{ .bin = "lua55", .lib = "5.5" };
-        candidates[count + 2] = .{ .bin = "lua5.4", .lib = "5.4" };
-        candidates[count + 3] = .{ .bin = "lua54", .lib = "5.4" };
-        candidates[count + 4] = .{ .bin = "lua", .lib = "5.4" };
-        count += 5;
-    }
+        if (std.mem.eql(u8, flavor, "luajit")) {
+            if (!std.mem.eql(u8, bin, "luajit")) continue;
+            return .{ .path = path, .lib_flavor = "5.1" };
+        }
 
-    for (candidates[0..count]) |candidate| {
-        if (try findExecutable(ctx, candidate.bin)) |path| {
-            return .{ .path = path, .lib_flavor = candidate.lib };
+        const detected = (try probeFlavor(ctx, path)) orelse continue;
+
+        if (!std.mem.eql(u8, flavor, "latest")) {
+            if (!std.mem.eql(u8, detected, flavor)) continue;
+            return .{ .path = path, .lib_flavor = detected };
+        }
+
+        const rank = flavorRank(detected);
+        if (rank > best_rank) {
+            best_rank = rank;
+            best = .{ .path = path, .lib_flavor = detected };
         }
     }
+
+    if (best) |found| return found;
 
     try ctx.out.eprint(
         "zilu: 机器上没有 Lua {s} 的解释器\n" ++
@@ -203,6 +213,93 @@ fn findInterpreter(ctx: *main_mod.Ctx, flavor: []const u8) !Interpreter {
         .{flavor},
     );
     return error.NoInterpreter;
+}
+
+/// 版本号排序用的权重：5.5 比 5.4 新。
+fn flavorRank(flavor: []const u8) i32 {
+    if (std.mem.eql(u8, flavor, "5.5")) return 55;
+    if (std.mem.eql(u8, flavor, "5.4")) return 54;
+    if (std.mem.eql(u8, flavor, "5.3")) return 53;
+    if (std.mem.eql(u8, flavor, "5.1")) return 51;
+    return -1;
+}
+
+/// 问解释器它自己是什么版本。
+///
+/// 跑 `lua -e "io.write(_VERSION)"` —— 比 `-v` 稳：`-v` 有的版本写 stderr，
+/// 而且不同发行版还会在后面加一堆话。
+fn probeFlavor(ctx: *main_mod.Ctx, path: []const u8) !?[]const u8 {
+    const argv = [_][]const u8{ path, "-e", "io.write(_VERSION)" };
+
+    var child = std.process.spawn(ctx.io, .{
+        .argv = &argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    }) catch return null;
+
+    const text = readAll(child.stdout);
+    _ = child.wait(ctx.io) catch {};
+
+    return parseFlavor(text);
+}
+
+/// 从 "Lua 5.4.6" 里认出 "5.4"。
+///
+/// 认不出来的（5.2 之类）就当 5.1 —— 那版的 C API 跟 5.1 兼容得最近。
+fn parseFlavor(text: []const u8) ?[]const u8 {
+    const idx = std.mem.indexOf(u8, text, "Lua ") orelse return null;
+    const rest = text[idx + 4 ..];
+
+    var digits: [8]u8 = undefined;
+    var len: usize = 0;
+    var seen_dot = false;
+    for (rest) |c| {
+        if (c == '.') {
+            if (seen_dot) break;
+            seen_dot = true;
+            if (len == 0 or len >= digits.len) break;
+            digits[len] = '.';
+            len += 1;
+            continue;
+        }
+        if (c < '0' or c > '9') break;
+        if (len >= digits.len) break;
+        digits[len] = c;
+        len += 1;
+    }
+
+    const version = digits[0..len];
+    if (version.len == 0) return null;
+
+    for (supported_flavors) |flavor| {
+        if (std.mem.eql(u8, version, flavor)) return flavor;
+    }
+    if (std.mem.eql(u8, version, "5.2")) return "5.1";
+    return null;
+}
+
+/// 把一个管道读完。
+fn readAll(file: ?std.Io.File) []const u8 {
+    const handle = file orelse return "";
+
+    var out: std.Io.Writer.Allocating = .init(std.heap.c_allocator);
+    defer out.deinit();
+
+    var buffer: [4096]u8 = undefined;
+    var reader = handle.reader(ctxIo(), &buffer);
+    _ = reader.interface.streamRemaining(&out.writer) catch {};
+
+    return out.toOwnedSlice() catch "";
+}
+
+/// 起子进程要真正的线程池 —— 单线程的全局 Io 不能开子进程。
+var g_threaded: ?std.Io.Threaded = null;
+
+fn ctxIo() std.Io {
+    if (g_threaded == null) {
+        g_threaded = std.Io.Threaded.init(std.heap.c_allocator, .{});
+    }
+    return g_threaded.?.io();
 }
 
 /// 在 PATH 里找可执行文件。
