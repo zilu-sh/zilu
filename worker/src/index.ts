@@ -3,9 +3,11 @@
  *
  * 只有一个域名：zilu.ljh.sh
  *
- *   GET /index.json                      索引：有哪些模块、哪些产物
- *   GET /zilu/<模块>/<产物>               产物
- *   GET /rockspec/<名字>-<版本>.rockspec  luarocks 的清单
+ *   GET /index.json                              索引：有哪些模块、哪些产物
+ *   GET /zilu/<模块>/<版本>-<系统>-<架构>.tar.xz   产物（xz）
+ *   GET /zilu/<模块>/<版本>-<系统>-<架构>.tar.gz   同一份的 gzip 版（luarocks 读这个）
+ *   GET /zilu/cli/<版本>-<系统>-<架构>.xz          命令行
+ *   GET /rockspec/<名字>-<版本>-<平台>-<lua版本>.rockspec   luarocks 的清单
  *
  * 产物不在 GitHub —— Release 每个仓上限 1000 个，矩阵放不下。
  * R2 的 key 是扁平的，这里只做一层转发。
@@ -21,11 +23,18 @@ const CONTENT_TYPES: Record<string, string> = {
 	".dylib": "application/octet-stream",
 	".zip": "application/zip",
 	".gz": "application/gzip",
+	".xz": "application/x-xz",
 	".json": "application/json; charset=utf-8",
 	".rockspec": "text/plain; charset=utf-8",
 };
 
 function contentType(key: string): string {
+	// 复合后缀先看：.tar.xz 不能只按最后的 .xz 算
+	for (const ext of [".tar.xz", ".tar.gz"]) {
+		if (key.endsWith(ext)) {
+			return ext === ".tar.xz" ? "application/x-xz" : "application/gzip";
+		}
+	}
 	const dot = key.lastIndexOf(".");
 	if (dot < 0) return "application/octet-stream";
 	return CONTENT_TYPES[key.slice(dot)] ?? "application/octet-stream";
@@ -67,9 +76,12 @@ function index(env: Env): string {
 		"zilu —— 用 Zig 写的 Lua 库",
 		"",
 		"索引：/index.json",
-		"产物：/zilu/<模块>/<lua版本>-<系统>-<架构>.<ext>",
-		"清单：/rockspec/<名字>-<版本>.rockspec",
+		"产物：/zilu/<模块>/<版本>-<系统>-<架构>.tar.xz",
+		"同一份的 gzip 版（luarocks 读这个）：.tar.gz",
+		"命令行：/zilu/cli/<版本>-<系统>-<架构>.xz",
+		"清单：/rockspec/<名字>-<版本>-<平台>-<lua版本>.rockspec",
 		"",
-		"装：zilu install zilu-csv",
+		"装：zilu pm add zilu-csv",
+		"     luarocks install <上面的清单地址>",
 	].join("\n");
 }

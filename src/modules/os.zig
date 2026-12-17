@@ -22,16 +22,19 @@ fn io() Io {
 
 /// 从进程环境里找一个变量。
 fn getenv(name: []const u8) ?[]const u8 {
-    var it: [*:null]?[*:0]u8 = @ptrCast(std.c.environ);
-    while (it[0]) |entry| {
-        const text = std.mem.span(entry);
-        if (text.len > name.len and std.mem.startsWith(u8, text, name) and text[name.len] == '=') {
-            return text[name.len + 1 ..];
-        }
-        it += 1;
-    }
-    return null;
+    // 走 C 的 getenv，不碰 `environ` 那个全局变量：
+    // Windows 的 CRT 里它叫 `_environ`，引用 `environ` 链接就失败。
+    const c_name = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}", .{name}, 0) catch return null;
+    defer std.heap.c_allocator.free(c_name);
+
+    const value = crt.getenv(c_name.ptr) orelse return null;
+    return std.mem.span(value);
 }
+
+/// C 的 getenv —— 标准库里的那个，各家 CRT 都有。
+const crt = struct {
+    extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+};
 
 /// `os.getenv(name)` → 字符串或 nil
 fn envGet(state: *lua.lua_State) callconv(.c) c_int {

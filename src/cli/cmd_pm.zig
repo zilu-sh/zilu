@@ -62,6 +62,9 @@ const Artifact = struct {
     flavor: []const u8,
     os: []const u8,
     arch: []const u8,
+    /// 动态库的扩展名 —— 普通 Lua 是 .so，Windows 是 .dll，Luau 在 macOS 上是 .dylib
+    ext: []const u8,
+    /// 产物在 R2 上的位置（tar.xz）
     path: []const u8,
 };
 
@@ -138,10 +141,15 @@ fn fetchIndex(ctx: *main_mod.Ctx) ![]Module {
                 .string => |s| s,
                 else => continue,
             };
+            const ext = switch (file_obj.get("ext") orelse continue) {
+                .string => |s| s,
+                else => continue,
+            };
             try files.append(ctx.arena, .{
                 .flavor = flavor,
                 .os = os_name,
                 .arch = arch,
+                .ext = ext,
                 .path = path,
             });
         }
@@ -352,12 +360,18 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8)
     const os_name = hostOs();
     const arch = hostArch();
 
-    // 挑出本平台可用的产物（每个 Lua 版本一份）
+    // LuaJIT 是 5.1 的 API —— 用 5.1 那份产物
+    const wanted_flavor: ?[]const u8 = if (flavor_filter) |f|
+        (if (std.mem.eql(u8, f, "luajit")) "5.1" else f)
+    else
+        null;
+
+    // 挑出本平台可用的产物（每个 Lua 版本一条）
     var picked: std.ArrayList(Artifact) = .empty;
     for (module.files) |file| {
         if (!std.mem.eql(u8, file.os, os_name)) continue;
         if (!std.mem.eql(u8, file.arch, arch)) continue;
-        if (flavor_filter) |flavor| {
+        if (wanted_flavor) |flavor| {
             if (!std.mem.eql(u8, file.flavor, flavor)) continue;
         }
         try picked.append(ctx.arena, file);
@@ -378,11 +392,25 @@ fn installModule(ctx: *main_mod.Ctx, module: Module, flavor_filter: ?[]const u8)
     var flavors: std.ArrayList([]const u8) = .empty;
     var paths: std.ArrayList([]const u8) = .empty;
 
-    for (picked.items) |file| {
-        const url = try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ downloadBase(ctx), file.path });
-        try ctx.out.print("zilu: 下载 {s}\n", .{file.path});
+    // 一个包里各个 Lua 版本共用同一个产物 —— 只下一次
+    var archives: std.StringHashMap([]const u8) = .init(ctx.arena);
+    defer {
+        // 下载的包是 gpa 分配的，用完要还回去（调试版的分配器会查泄漏）
+        var it = archives.iterator();
+        while (it.next()) |entry| ctx.gpa.free(entry.value_ptr.*);
+    }
 
-        const bytes = try fetch(ctx, url);
+    for (picked.items) |file| {
+        const archive = archives.get(file.path) orelse blk: {
+            const url = try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ downloadBase(ctx), file.path });
+            try ctx.out.print("zilu: 下载 {s}\n", .{file.path});
+            const bytes = try fetch(ctx, url);
+            try archives.put(file.path, bytes);
+            break :blk bytes;
+        };
+
+        const member = try memberPath(ctx, module.name, file);
+        const bytes = try extractMember(ctx, archive, member);
         defer ctx.gpa.free(bytes);
 
         const dest = try destPath(ctx, module.name, file);
@@ -464,9 +492,57 @@ fn destPath(ctx: *main_mod.Ctx, module_name: []const u8, file: Artifact) ![]cons
         try std.fs.path.join(ctx.arena, &.{ ctx.paths.root, "lib", "lua", file.flavor, "zilu" });
 
     // 装完的文件叫 <模块名>.<ext> —— Lua 的 require 找的就是 zilu/csv.so
-    const ext = if (std.mem.lastIndexOfScalar(u8, file.path, '.')) |i| file.path[i..] else ".so";
+    const file_name = try std.fmt.allocPrint(ctx.arena, "{s}.{s}", .{ module_name, file.ext });
 
-    return std.fs.path.join(ctx.arena, &.{ base, try std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ module_name, ext }) });
+    return std.fs.path.join(ctx.arena, &.{ base, file_name });
+}
+
+/// 产物在 tar 包里的路径。
+///
+/// 一个包里装着这个模块的所有 Lua 版本，路径就是装完的样子：
+///   zilu/lua/5.4/csv.so
+///   zilu/luau/csv.dylib
+fn memberPath(ctx: *main_mod.Ctx, module_name: []const u8, file: Artifact) ![]const u8 {
+    if (std.mem.eql(u8, file.flavor, "luau")) {
+        return std.fmt.allocPrint(ctx.arena, "zilu/luau/{s}.{s}", .{ module_name, file.ext });
+    }
+    return std.fmt.allocPrint(ctx.arena, "zilu/lua/{s}/{s}.{s}", .{ file.flavor, module_name, file.ext });
+}
+
+/// 从 tar.xz 里取出一个文件。
+///
+/// xz 是用户要的压缩格式。解压用 Zig 自带的 std.compress.xz ——
+/// 机器上不必装 xz，Windows 上也一样能用。
+fn extractMember(ctx: *main_mod.Ctx, archive: []const u8, member: []const u8) ![]u8 {
+    var source: std.Io.Reader = .fixed(archive);
+
+    var decompress = try std.compress.xz.Decompress.init(
+        &source,
+        ctx.gpa,
+        try ctx.gpa.alloc(u8, 1 << 20),
+    );
+    defer decompress.deinit();
+
+    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var it = std.tar.Iterator.init(&decompress.reader, .{
+        .file_name_buffer = &name_buf,
+        .link_name_buffer = &link_buf,
+    });
+
+    while (try it.next()) |file| {
+        // tar 里的名字可能带 "./" 前缀
+        const name = std.mem.trimStart(u8, file.name, "./");
+        if (!std.mem.eql(u8, name, member)) continue;
+
+        var out: std.Io.Writer.Allocating = .init(ctx.gpa);
+        errdefer out.deinit();
+        try it.streamRemaining(file, &out.writer);
+        return out.toOwnedSlice();
+    }
+
+    try ctx.out.eprint("zilu: 包里没有 {s}\n", .{member});
+    return error.MemberNotFound;
 }
 
 // ---------- HTTP ----------
